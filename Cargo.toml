@@ -1,6 +1,6 @@
 [package]
 name = "rusty_pdf"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty PDF : lire, modifier, organiser, fusionner, convertir et imprimer des PDF"
@@ -21,6 +21,8 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 rfd = "0.15"
+# Fenêtre parente des boîtes de dialogue (même version que eframe / rfd)
+raw-window-handle = "0.6"
 
 # Moteur PDF : rendu fidèle, édition, assemblage. La bibliothèque PDFium (BSD-3 /
 # Apache-2.0) est intégrée au binaire par build.rs et extraite au premier lancement :

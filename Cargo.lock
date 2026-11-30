@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "rusty_pdf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "eframe",
@@ -3000,6 +3000,7 @@ dependencies = [
  "log",
  "pdfium-render",
  "pulldown-cmark",
+ "raw-window-handle",
  "rfd",
  "rusty_core",
  "rusty_ui",

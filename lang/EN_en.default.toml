@@ -88,6 +88,7 @@ fit_width = "Fit width"
 rotate_left = "Rotate left"
 rotate_right = "Rotate right"
 new_text = "Type the text in the panel on the right"
+loading_image = "Loading the image..."
 place_image = "Click on a page to place the image"
 image_failed = "Image not readable"
 

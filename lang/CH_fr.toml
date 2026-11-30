@@ -88,6 +88,7 @@ fit_width = "Pleine largeur"
 rotate_left = "Pivoter à gauche"
 rotate_right = "Pivoter à droite"
 new_text = "Saisissez le texte dans le panneau de droite"
+loading_image = "Chargement de l'image…"
 place_image = "Cliquez sur une page pour poser l'image"
 image_failed = "Image illisible"
 
