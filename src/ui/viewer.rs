@@ -261,6 +261,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     text_edit::keyboard(app, ctx);
     let mut keys_free = !ctx.wants_keyboard_input() && app.viewer.editing.is_none();
     workspace(ctx, |ui| {
+        tabs_row(app, ui);
         tools_row(app, ui);
         egui::SidePanel::left("viewer_thumbs")
             .resizable(true)
@@ -341,6 +342,57 @@ fn empty(app: &mut App, ctx: &egui::Context) {
             }
         });
     });
+}
+
+/// Barre des documents ouverts, comme les onglets d'un navigateur : un clic affiche le
+/// document, × (ou clic du milieu) le ferme, + ouvre un document vierge.
+fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
+    let titles = app.tab_titles();
+    if titles.is_empty() {
+        return;
+    }
+    let (mut show, mut close, mut add) = (None, None, false);
+    egui::ScrollArea::horizontal().id_salt("doc_tabs").max_height(34.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for (i, (title, path, dirty)) in titles.iter().enumerate() {
+                let active = i == app.active_tab;
+                let fill = if active { tk::BG_RAISED } else { tk::BG_WINDOW };
+                let stroke = egui::Stroke::new(1.0, if active { tk::ACCENT_RUST } else { tk::BORDER });
+                egui::Frame::new().fill(fill).stroke(stroke).corner_radius(ui_kit::theme::radius(tk::RADIUS_LG)).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        // Point : modifications non enregistrées.
+                        let short: String = if title.chars().count() > 28 { format!("{}…", title.chars().take(27).collect::<String>()) } else { title.clone() };
+                        let label = if *dirty { format!("● {short}") } else { short };
+                        let color = if active { tk::TEXT_PRIMARY } else { tk::TEXT_SECONDARY };
+                        let r = ui.add(egui::Label::new(Text::Label.rich(label).color(color)).sense(Sense::click()));
+                        let hover = path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| title.clone());
+                        let r = r.on_hover_text(hover);
+                        if r.clicked() {
+                            show = Some(i);
+                        }
+                        if r.middle_clicked() {
+                            close = Some(i);
+                        }
+                        if ui.add(egui::Button::new(ui_kit::icons::rich(ui_kit::icons::phosphor::X, 12.0)).frame(false)).on_hover_text(app.lang.t("tabs.close")).clicked() {
+                            close = Some(i);
+                        }
+                    });
+                });
+            }
+            if ui_kit::icon_button(ui, ui_kit::icons::phosphor::PLUS, &app.lang.t("tabs.new")).clicked() {
+                add = true;
+            }
+        });
+    });
+    if let Some(i) = show {
+        app.switch_tab(i);
+    }
+    if let Some(i) = close {
+        app.request_close_tab(i);
+    }
+    if add {
+        app.new_document();
+    }
 }
 
 fn tools_row(app: &mut App, ui: &mut egui::Ui) {
