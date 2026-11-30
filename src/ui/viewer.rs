@@ -179,7 +179,7 @@ impl ViewerState {
 /// seulement si elle dépasse `room` (proportions gardées). Aucune autre limite : la
 /// qualité reste celle de l'original.
 pub fn natural_size(image: &ImageData, room: (f32, f32)) -> (f32, f32) {
-    let (w, h) = (image.rgba.width() as f32 * 0.75, image.rgba.height() as f32 * 0.75);
+    let (w, h) = (image.width as f32 * 0.75, image.height as f32 * 0.75);
     let k = (room.0.max(10.0) / w).min(room.1.max(10.0) / h).min(1.0);
     ((w * k).max(1.0), (h * k).max(1.0))
 }

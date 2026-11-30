@@ -233,7 +233,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
         Overlay::Image { image, keep_ratio, compression, rect } => {
             // Résolution réelle à la taille posée : la qualité se juge ici.
             let dpi = image.dpi_at(rect.w).round();
-            label(ui, &format!("{} × {} px · {dpi} ppp", image.rgba.width(), image.rgba.height()));
+            label(ui, &format!("{} × {} px · {dpi} ppp", image.width, image.height));
             if dpi < 150.0 {
                 label(ui, &lang.t("props.image_low_dpi"));
             }
@@ -379,7 +379,7 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
         }
         Tool::Image => {
             if let Some(img) = &v.pending_image {
-                label(ui, &format!("{} × {} px", img.rgba.width(), img.rgba.height()));
+                label(ui, &format!("{} × {} px", img.width, img.height));
             }
         }
         Tool::Whiteout | Tool::Select => {}
