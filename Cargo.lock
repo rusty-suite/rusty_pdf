@@ -3000,6 +3000,7 @@ dependencies = [
  "log",
  "pdfium-render",
  "pulldown-cmark",
+ "raw-window-handle",
  "rfd",
  "rusty_core",
  "rusty_ui",

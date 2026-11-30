@@ -72,10 +72,7 @@ pub fn poll(app: &mut App) {
 }
 
 fn browse(app: &mut App) {
-    let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
-    if let Some(d) = app.dialog_dir() {
-        dialog = dialog.set_directory(d);
-    }
+    let dialog = app.file_dialog().add_filter("PDF", &["pdf"]);
     if let Some(files) = dialog.pick_files() {
         if let Some(f) = files.first() {
             app.remember_dir(f);

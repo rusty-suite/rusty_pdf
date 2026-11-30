@@ -88,6 +88,7 @@ fit_width = "Volle Breite"
 rotate_left = "Nach links drehen"
 rotate_right = "Nach rechts drehen"
 new_text = "Text im Bereich rechts eingeben"
+loading_image = "Bild wird geladen…"
 place_image = "Klicken Sie auf eine Seite, um das Bild zu platzieren"
 image_failed = "Bild nicht lesbar"
 

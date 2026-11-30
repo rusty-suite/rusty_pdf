@@ -96,6 +96,8 @@ pub struct ViewerState {
     pub scroll_to: Option<usize>,
     /// Image choisie, en attente d'être posée sur une page.
     pub pending_image: Option<Arc<ImageData>>,
+    /// Image en cours de lecture (fil d'arrière-plan).
+    image_rx: Option<std::sync::mpsc::Receiver<Result<ImageData, String>>>,
     /// Le champ de texte des propriétés doit prendre le focus.
     pub focus_text: bool,
     /// Modification en cours dans le panneau des propriétés (une seule étape d'annulation).
@@ -122,6 +124,7 @@ impl Default for ViewerState {
             hit: 0,
             scroll_to: None,
             pending_image: None,
+            image_rx: None,
             focus_text: false,
             props_session: None,
             fit: 1.0,
@@ -149,8 +152,23 @@ impl ViewerState {
     }
 }
 
-/// Résultats de recherche arrivés.
+/// Image chargée, résultats de recherche arrivés.
 pub fn poll(app: &mut App) {
+    if let Some(r) = app.viewer.image_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        app.viewer.image_rx = None;
+        match r {
+            Ok(img) => {
+                app.viewer.pending_image = Some(Arc::new(img));
+                app.toasts.push(Tone::Info, app.lang.t("viewer.place_image"), String::new());
+            }
+            Err(e) => {
+                app.toasts.push(Tone::Error, app.lang.t("viewer.image_failed"), e);
+                if app.viewer.tool == Tool::Image {
+                    app.viewer.tool = Tool::Select;
+                }
+            }
+        }
+    }
     let Some(doc) = app.doc.as_ref() else { return };
     let mut arrived = false;
     let mut i = 0;
@@ -336,23 +354,19 @@ pub fn set_tool(app: &mut App, tool: Tool) {
     }
     // Outil image : l'image est choisie tout de suite, puis posée d'un clic.
     if tool == Tool::Image && app.viewer.pending_image.is_none() {
-        let mut dialog = rfd::FileDialog::new().add_filter(app.lang.t("dialog.images"), crate::convert::IMAGE_EXT);
-        if let Some(d) = app.dialog_dir() {
-            dialog = dialog.set_directory(d);
-        }
+        let dialog = app.file_dialog().add_filter(app.lang.t("dialog.images"), crate::convert::IMAGE_EXT);
         match dialog.pick_file() {
             Some(path) => {
                 app.remember_dir(&path);
-                match std::fs::read(&path).map_err(|e| e.to_string()).and_then(ImageData::from_bytes) {
-                    Ok(img) => {
-                        app.viewer.pending_image = Some(Arc::new(img));
-                        app.toasts.push(Tone::Info, app.lang.t("viewer.place_image"), String::new());
-                    }
-                    Err(e) => {
-                        app.toasts.push(Tone::Error, app.lang.t("viewer.image_failed"), e);
-                        app.viewer.tool = Tool::Select;
-                    }
-                }
+                // Lecture et décodage en arrière-plan : un fichier OneDrive « en ligne
+                // seulement » est téléchargé à ce moment, une photo se décode en une seconde ;
+                // la fenêtre reste réactive pendant ce temps.
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(std::fs::read(&path).map_err(|e| e.to_string()).and_then(ImageData::from_bytes));
+                });
+                app.viewer.image_rx = Some(rx);
+                app.toasts.push(Tone::Info, app.lang.t("viewer.loading_image"), String::new());
             }
             None => app.viewer.tool = Tool::Select,
         }

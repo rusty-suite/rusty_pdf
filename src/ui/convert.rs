@@ -212,10 +212,7 @@ fn poll_run(app: &mut App, now: f64) {
 }
 
 fn browse(app: &mut App) {
-    let mut dialog = rfd::FileDialog::new().add_filter(app.lang.t("dialog.convertible"), &convertible_exts());
-    if let Some(d) = app.dialog_dir() {
-        dialog = dialog.set_directory(d);
-    }
+    let dialog = app.file_dialog().add_filter(app.lang.t("dialog.convertible"), &convertible_exts());
     if let Some(files) = dialog.pick_files() {
         if let Some(f) = files.first() {
             app.remember_dir(f);
