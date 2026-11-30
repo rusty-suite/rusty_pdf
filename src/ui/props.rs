@@ -2,7 +2,8 @@
 //! éléments (outil actif), ou page courante.
 
 use super::viewer::Tool;
-use super::{color_button, family_select, icons, pages_label, toggle_icon};
+use super::{color_button, family_select, icons, orientation_select, pages_label, paper_select, toggle_icon};
+use crate::geometry::Fit;
 use crate::app::App;
 use crate::lang::Lang;
 use crate::model::{Align, Color, Compression, ImageData, Overlay, PageRef, Stroke, TextStyle};
@@ -389,6 +390,7 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
 /// Page courante : informations et actions rapides.
 fn page_panel(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
+    let mut original = false;
     let Some(doc) = app.doc.as_ref() else { return };
     let i = app.viewer.current.min(doc.project.pages.len().saturating_sub(1));
     let count = doc.project.pages.len();
@@ -406,8 +408,33 @@ fn page_panel(app: &mut App, ui: &mut egui::Ui) {
         label(ui, &lang.tf("props.elements", &[("count", &page.overlays.len().to_string())]));
     }
     ui.label(Text::Body.rich(lang.t("props.page_help")).color(tk::TEXT_SECONDARY));
-    ui.add_space(tk::SPACE_2);
     let size = (w, h);
+    // Format de la page affichée : mêmes réglages que la section Pages (partagés).
+    ui.add_space(tk::SPACE_2);
+    label(ui, &lang.t("pages.format"));
+    let (mut paper, mut orientation, mut fit) = (app.pages.paper, app.pages.orientation, app.pages.fit);
+    paper_select(ui, "props_page_paper", &lang, &mut paper);
+    orientation_select(ui, "props_page_orientation", &lang, &mut orientation);
+    let fits = [lang.t("pages.fit_contain"), lang.t("pages.fit_actual")];
+    let mut f = usize::from(fit != Fit::Contain);
+    if ui_kit::select(ui, "props_page_fit", &mut f, &fits) {
+        fit = if f == 0 { Fit::Contain } else { Fit::Actual };
+    }
+    let mut format_act = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui_kit::button_icon(ui, icons::RESIZE, &lang.t("pages.apply_format"), ButtonKind::Secondary).on_hover_text(lang.t("props.apply_format_help")).clicked() {
+            format_act = Some(false);
+        }
+        if ui_kit::button(ui, &lang.t("props.apply_format_all"), ButtonKind::Quiet).clicked() {
+            format_act = Some(true);
+        }
+        if ui_kit::button(ui, &lang.t("pages.original_size"), ButtonKind::Quiet).clicked() {
+            format_act = None;
+            original = true;
+        }
+    });
+    (app.pages.paper, app.pages.orientation, app.pages.fit) = (paper, orientation, fit);
+    ui.add_space(tk::SPACE_2);
     let mut act = None;
     ui.vertical(|ui| {
         if ui_kit::button_icon(ui, icons::BLANK, &lang.t("pages.insert_blank"), ButtonKind::Secondary).clicked() {
@@ -448,5 +475,23 @@ fn page_panel(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         _ => {}
+    }
+    // Format : page affichée, toutes les pages, ou retour à la taille d'origine.
+    if format_act.is_some() || original {
+        let new_size = paper.size_pt(orientation);
+        if let Some(doc) = app.doc.as_mut() {
+            let all = format_act == Some(true);
+            for (_, p) in doc.edit().pages.iter_mut().enumerate().filter(|(n, _)| all || *n == i) {
+                if original {
+                    // Une page vierge n'a pas de « taille d'origine » : elle garde la sienne.
+                    if matches!(p.source, crate::model::PageSource::Pdf { .. }) {
+                        p.size = None;
+                    }
+                } else {
+                    p.size = Some(new_size);
+                    p.fit = fit;
+                }
+            }
+        }
     }
 }

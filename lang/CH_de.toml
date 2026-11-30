@@ -102,6 +102,8 @@ next = "Nächstes Ergebnis"
 none = "Nicht gefunden"
 
 [props]
+apply_format_help = "Die angezeigte Seite erhält dieses Format; ihr Inhalt wird verkleinert oder vergrössert und zentriert."
+apply_format_all = "Auf alle Seiten anwenden"
 image_dpi = "Auflösung"
 image_dpi_help = "Bei der Druckgrösse des Bildes: 72–96 dpi für den Bildschirm, 150 dpi für den normalen Druck, 300 dpi für hochwertigen Druck. Ein Bild wird nie vergrössert."
 image_dpi_value = "{dpi} dpi"
