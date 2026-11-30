@@ -80,6 +80,8 @@ ink = "Mano libera"
 ink_help = "Disegna a mano libera: firma, nota scritta a mano, cerchio attorno a un passaggio."
 
 [viewer]
+page_add = "Aggiungi una pagina vuota dopo questa"
+page_remove = "Rimuovi questa pagina (Ctrl+Z per annullare)"
 undo = "Annulla (Ctrl+Z)"
 redo = "Ripristina (Ctrl+Y)"
 zoom_in = "Ingrandisci"

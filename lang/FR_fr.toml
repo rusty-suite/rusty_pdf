@@ -80,6 +80,8 @@ ink = "Main levée"
 ink_help = "Dessinez à main levée : signature, note manuscrite, cercle autour d'un passage."
 
 [viewer]
+page_add = "Ajouter une page vierge après celle-ci"
+page_remove = "Retirer cette page (Ctrl+Z pour annuler)"
 undo = "Annuler (Ctrl+Z)"
 redo = "Rétablir (Ctrl+Y)"
 zoom_in = "Agrandir"
