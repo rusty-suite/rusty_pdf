@@ -76,7 +76,9 @@ fn recovery(app: &mut App, ctx: &egui::Context) {
 }
 
 fn password(app: &mut App, ctx: &egui::Context) {
-    let Some(prompt) = app.password.as_mut() else { return };
+    let Some(prompt) = app.password.as_mut() else {
+        return;
+    };
     let lang = app.lang.clone();
     let name = prompt.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut open = true;
@@ -121,7 +123,9 @@ fn password(app: &mut App, ctx: &egui::Context) {
 }
 
 fn confirm(app: &mut App, ctx: &egui::Context) {
-    let Some(c) = app.confirm.as_ref() else { return };
+    let Some(c) = app.confirm.as_ref() else {
+        return;
+    };
     let lang = app.lang.clone();
     let mut open = true;
     let mut choice = 0;

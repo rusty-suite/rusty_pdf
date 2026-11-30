@@ -8,12 +8,14 @@ pub mod pages;
 pub mod print;
 pub mod props;
 pub mod settings;
+pub mod split;
 pub mod stamp;
+pub mod text_edit;
 pub mod thumbs;
 pub mod viewer;
 
 use crate::app::{App, Confirm, Section};
-use crate::fonts::{Family, FAMILIES};
+use crate::fonts::Family;
 use crate::lang::Lang;
 use crate::model::Color;
 use crate::paper::{self, Orientation, Paper};
@@ -54,11 +56,15 @@ pub mod icons {
     pub const BLANK: &str = ph::FILE_PLUS;
     pub const EXTRACT: &str = ph::EXPORT;
     pub const RESIZE: &str = ph::FRAME_CORNERS;
+    pub const SPLIT: &str = ph::SCISSORS;
     pub const UP: &str = ph::CARET_UP;
     pub const DOWN: &str = ph::CARET_DOWN;
     pub const SELECT_ALL: &str = ph::CHECKS;
     pub const BOLD: &str = ph::TEXT_B;
     pub const ITALIC: &str = ph::TEXT_ITALIC;
+    pub const UNDERLINE: &str = ph::TEXT_UNDERLINE;
+    pub const LIST_BULLETS: &str = ph::LIST_BULLETS;
+    pub const LIST_NUMBERS: &str = ph::LIST_NUMBERS;
     pub const ALIGN_LEFT: &str = ph::TEXT_ALIGN_LEFT;
     pub const ALIGN_CENTER: &str = ph::TEXT_ALIGN_CENTER;
     pub const ALIGN_RIGHT: &str = ph::TEXT_ALIGN_RIGHT;
@@ -189,11 +195,22 @@ pub fn orientation_select(ui: &mut egui::Ui, id: &str, lang: &Lang, o: &mut Orie
     false
 }
 
+/// Nom affiché d'une famille (intégrée : traduit ; importée : son nom).
+pub fn family_label(f: Family, lang: &Lang) -> String {
+    match (f.key(), f) {
+        (Some(k), _) => lang.t(k),
+        (None, Family::Custom(id)) => crate::fonts::custom_name(id).unwrap_or_else(|| lang.t("font.sans")),
+        _ => String::new(),
+    }
+}
+
+/// Liste des polices : intégrées puis importées.
 pub fn family_select(ui: &mut egui::Ui, id: &str, lang: &Lang, f: &mut Family) -> bool {
-    let labels: Vec<String> = FAMILIES.iter().map(|f| lang.t(f.key())).collect();
-    let mut i = FAMILIES.iter().position(|x| x == f).unwrap_or(0);
+    let all = crate::fonts::families();
+    let labels: Vec<String> = all.iter().map(|x| family_label(*x, lang)).collect();
+    let mut i = all.iter().position(|x| x == f).unwrap_or(0);
     if ui_kit::select(ui, id, &mut i, &labels) {
-        *f = FAMILIES[i];
+        *f = all[i];
         return true;
     }
     false

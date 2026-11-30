@@ -19,17 +19,18 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Police standard si le texte est en WinAnsi, sinon police Liberation intégrée.
+    /// Police standard si le texte est en WinAnsi, sinon police intégrée au PDF (Liberation,
+    /// ou police importée : celle-ci est toujours intégrée).
     fn token(&mut self, doc: &mut PdfDocument<'static>, key: FontKey, text: &str) -> Result<PdfFontToken, PdfiumError> {
-        let embedded = !fonts::is_winansi(text);
+        let key = key.resolved();
+        let builtin = key.builtin().filter(|_| fonts::is_winansi(text));
+        let embedded = builtin.is_none();
         if let Some(t) = self.tokens.get(&(key, embedded)) {
             return Ok(*t);
         }
-        let token = if embedded {
-            doc.fonts_mut().load_true_type_from_bytes(key.data(), true)?
-        } else {
+        let token = if let Some(b) = builtin {
             use fonts::Builtin as B;
-            let b = match key.builtin() {
+            let b = match b {
                 B::Helvetica => PdfFontBuiltin::Helvetica,
                 B::HelveticaBold => PdfFontBuiltin::HelveticaBold,
                 B::HelveticaOblique => PdfFontBuiltin::HelveticaOblique,
@@ -44,6 +45,8 @@ impl Fonts {
                 B::CourierBoldOblique => PdfFontBuiltin::CourierBoldOblique,
             };
             doc.fonts_mut().new_built_in(b)
+        } else {
+            doc.fonts_mut().load_true_type_from_bytes(key.data(), true)?
         };
         self.tokens.insert((key, embedded), token);
         Ok(token)
@@ -121,7 +124,9 @@ impl<'a> Canvas<'a> {
 
     /// Ligne brisée (segment ou tracé à main levée).
     pub fn polyline(&mut self, points: &[(f32, f32)], stroke: Stroke) -> Result<(), PdfiumError> {
-        let Some(&(x0, y0)) = points.first() else { return Ok(()) };
+        let Some(&(x0, y0)) = points.first() else {
+            return Ok(());
+        };
         let h = self.height;
         let flip = |p: (f32, f32)| (PdfPoints::new(p.0), PdfPoints::new(h - p.1));
         let (sx, sy) = flip((x0, y0));
@@ -164,10 +169,29 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    /// Zone de texte riche : même mise en page que l'éditeur (`richtext::layout`).
+    pub fn rich_text(&mut self, rect: Rect, text: &crate::richtext::RichText) -> Result<(), PdfiumError> {
+        let layout = crate::richtext::layout(text, rect.w);
+        for line in &layout.lines {
+            let baseline = rect.y + line.baseline;
+            for piece in line.marker.iter().chain(&line.pieces) {
+                let s = piece.style;
+                self.text(rect.x + piece.x, baseline, &piece.text, s.font, s.size, s.color)?;
+                if s.underline && !piece.text.trim().is_empty() {
+                    let w = fonts::text_width(s.font, s.size, piece.text.trim_end());
+                    let y = baseline + s.size * 0.12;
+                    let x = rect.x + piece.x;
+                    self.polyline(&[(x, y), (x + w, y)], Stroke { color: s.color, width: (s.size / 16.0).max(0.5) })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn overlay(&mut self, o: &Overlay) -> Result<(), PdfiumError> {
         match o {
-            Overlay::Text { rect, text, style } => self.text_box(*rect, text, style),
-            Overlay::Image { rect, image } => self.image(*rect, image),
+            Overlay::Text { rect, text } => self.rich_text(*rect, text),
+            Overlay::Image { rect, image, .. } => self.image(*rect, image),
             Overlay::Shape { rect, kind, stroke, fill } => self.shape(*rect, *kind, *stroke, *fill, false),
             Overlay::Line { a, b, stroke } => self.polyline(&[*a, *b], *stroke),
             Overlay::Highlight { rect, color } => self.shape(*rect, ShapeKind::Rectangle, None, Some(*color), true),

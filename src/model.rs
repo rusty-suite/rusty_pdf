@@ -10,6 +10,7 @@
 
 use crate::fonts::{self, FontKey};
 use crate::geometry::{Fit, Rect, Rotation};
+use crate::richtext::RichText;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +52,10 @@ pub struct SourceInfo {
 /// Origine d'une page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageSource {
-    Pdf { src: SourceId, index: u16 },
+    Pdf {
+        src: SourceId,
+        index: u16,
+    },
     /// Page vierge : sa taille est celle de `PageRef::size`.
     Blank,
 }
@@ -123,16 +127,42 @@ pub enum ShapeKind {
 /// Élément ajouté sur une page, dans l'espace affiché (points, origine en haut à gauche).
 #[derive(Clone, Debug)]
 pub enum Overlay {
-    Text { rect: Rect, text: String, style: TextStyle },
-    Image { rect: Rect, image: Arc<ImageData> },
-    Shape { rect: Rect, kind: ShapeKind, stroke: Option<Stroke>, fill: Option<Color> },
-    Line { a: (f32, f32), b: (f32, f32), stroke: Stroke },
+    /// Zone de texte riche (saisie directe sur la page) ; sa hauteur suit le texte.
+    Text {
+        rect: Rect,
+        text: RichText,
+    },
+    /// `keep_ratio` : les poignées gardent les proportions de l'image (Maj inverse).
+    Image {
+        rect: Rect,
+        image: Arc<ImageData>,
+        keep_ratio: bool,
+    },
+    Shape {
+        rect: Rect,
+        kind: ShapeKind,
+        stroke: Option<Stroke>,
+        fill: Option<Color>,
+    },
+    Line {
+        a: (f32, f32),
+        b: (f32, f32),
+        stroke: Stroke,
+    },
     /// Surlignage : couleur translucide, mélangée au contenu (mode « produit »).
-    Highlight { rect: Rect, color: Color },
+    Highlight {
+        rect: Rect,
+        color: Color,
+    },
     /// Masquage blanc (corriger un texte : masquer puis écrire par-dessus).
-    Whiteout { rect: Rect },
+    Whiteout {
+        rect: Rect,
+    },
     /// Tracé à main levée (signature, annotation manuscrite).
-    Ink { points: Vec<(f32, f32)>, stroke: Stroke },
+    Ink {
+        points: Vec<(f32, f32)>,
+        stroke: Stroke,
+    },
 }
 
 impl Overlay {
@@ -174,6 +204,11 @@ impl Overlay {
             }
             Overlay::Ink { points, .. } => points.iter_mut().for_each(|p| *p = map(*p)),
         }
+    }
+
+    /// Les poignées gardent-elles les proportions par défaut ?
+    pub fn keeps_ratio(&self) -> bool {
+        matches!(self, Overlay::Image { keep_ratio: true, .. })
     }
 
     /// Clé de langue du type d'élément.
@@ -350,14 +385,8 @@ impl Project {
                     f(&mut h, v);
                 }
                 match o {
-                    Overlay::Text { text, style, .. } => {
-                        text.hash(&mut h);
-                        style.font.hash(&mut h);
-                        f(&mut h, style.size);
-                        style.color.hash(&mut h);
-                        (style.align as u8).hash(&mut h);
-                    }
-                    Overlay::Image { image, .. } => image.uid.hash(&mut h),
+                    Overlay::Text { text, .. } => text.hash_into(&mut h),
+                    Overlay::Image { image, keep_ratio, .. } => (image.uid, keep_ratio).hash(&mut h),
                     Overlay::Shape { stroke, fill, .. } => {
                         stroke.map(|s| (s.color, s.width.to_bits())).hash(&mut h);
                         fill.hash(&mut h);
@@ -467,11 +496,12 @@ mod tests {
         p.pages[0].rotation = Rotation::R90;
         let b = p.fingerprint();
         assert_ne!(a, b);
-        p.pages[1].overlays.push(Overlay::Text { rect: Rect::new(0.0, 0.0, 10.0, 10.0), text: "a".into(), style: TextStyle::default() });
+        let style = TextStyle::default();
+        p.pages[1].overlays.push(Overlay::Text { rect: Rect::new(0.0, 0.0, 10.0, 10.0), text: RichText::plain("a", style.into(), Align::Left) });
         let c = p.fingerprint();
         assert_ne!(b, c);
         if let Overlay::Text { text, .. } = &mut p.pages[1].overlays[0] {
-            text.push('b');
+            text.insert(text.end(), "b", style.into());
         }
         assert_ne!(c, p.fingerprint());
         p.pages[1].overlays[0].translate(1.0, 0.0);

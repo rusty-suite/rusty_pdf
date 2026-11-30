@@ -39,7 +39,9 @@ pub struct Stamp {
 
 impl Stamp {
     pub fn drop_paths(&mut self, paths: Vec<PathBuf>) {
-        let Some(first) = paths.into_iter().next() else { return };
+        let Some(first) = paths.into_iter().next() else {
+            return;
+        };
         if first.is_dir() {
             self.folder = first.display().to_string();
         } else if let Some(parent) = first.parent() {
@@ -95,7 +97,9 @@ pub fn poll(app: &mut App, now: f64) {
             }
         }
     }
-    let Some(run) = app.stamp.run.as_mut() else { return };
+    let Some(run) = app.stamp.run.as_mut() else {
+        return;
+    };
     for ev in run.events.try_iter() {
         match ev {
             StampEvent::Progress { done, total, file } => {
@@ -381,10 +385,15 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
         page.overlays.push(Overlay::Shape { rect: r, kind: ShapeKind::Rectangle, stroke: None, fill: Some(bg) });
     }
     if o.frame {
-        page.overlays.push(Overlay::Shape { rect: r, kind: ShapeKind::Rectangle, stroke: Some(Stroke { color: o.style.color, width: (o.style.size / 12.0).max(0.8) }), fill: None });
+        page.overlays.push(Overlay::Shape {
+            rect: r,
+            kind: ShapeKind::Rectangle,
+            stroke: Some(Stroke { color: o.style.color, width: (o.style.size / 12.0).max(0.8) }),
+            fill: None,
+        });
     }
     let content = stamp::text_box(&text, &o.style);
     let inner = Rect::new(r.x + stamp::PADDING, r.y + stamp::PADDING, content.0 + 1.0, content.1);
-    page.overlays.push(Overlay::Text { rect: inner, text, style: o.style });
+    page.overlays.push(Overlay::Text { rect: inner, text: crate::richtext::RichText::plain(&text, o.style.into(), o.style.align) });
     page_view::paint_page(ui, ui.painter(), geom, &page, &app.sources, &mut app.thumbs, &app.engine);
 }

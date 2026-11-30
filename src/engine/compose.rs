@@ -200,4 +200,3 @@ pub fn stamp_preview(o: &StampOptions, page: (f32, f32)) -> (Rect, String) {
     let content = stamp::text_box(&text, &o.style);
     (stamp::place(o.anchor, o.offset_mm, page, content), text)
 }
-

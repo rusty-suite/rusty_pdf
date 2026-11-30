@@ -3,11 +3,13 @@
 //! et recherche dans le texte.
 
 use super::page_view::{self, PageGeom};
+use super::text_edit;
 use super::{icons, toggle_icon, workspace};
 use crate::app::App;
 use crate::engine::{Reply, SearchHit};
-use crate::geometry::{Rect, Rotation};
+use crate::geometry::{self, Handle, Rect, Rotation, HANDLES};
 use crate::model::{self, Color, ImageData, Overlay, PageSource, ShapeKind, SourceId, Stroke, TextStyle};
+use crate::richtext::RichText;
 use egui::{Color32, Pos2, Sense, Vec2};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 use std::sync::Arc;
@@ -54,20 +56,26 @@ pub enum Zoom {
     Scale(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Handle {
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-}
-
 enum Drag {
     /// Création d'un élément : coin de départ et position actuelle (points de page).
-    Create { page: usize, start: (f32, f32), now: (f32, f32) },
-    Ink { page: usize, points: Vec<(f32, f32)> },
-    Move { page: usize, last: (f32, f32) },
-    Resize { page: usize, handle: Handle, orig: Rect },
+    Create {
+        page: usize,
+        start: (f32, f32),
+        now: (f32, f32),
+    },
+    Ink {
+        page: usize,
+        points: Vec<(f32, f32)>,
+    },
+    Move {
+        page: usize,
+        last: (f32, f32),
+    },
+    Resize {
+        page: usize,
+        handle: Handle,
+        orig: Rect,
+    },
 }
 
 /// Résultat de recherche rattaché à une page du document.
@@ -98,8 +106,8 @@ pub struct ViewerState {
     pub pending_image: Option<Arc<ImageData>>,
     /// Image en cours de lecture (fil d'arrière-plan).
     image_rx: Option<std::sync::mpsc::Receiver<Result<ImageData, String>>>,
-    /// Le champ de texte des propriétés doit prendre le focus.
-    pub focus_text: bool,
+    /// Zone de texte en cours de saisie directe.
+    pub editing: Option<text_edit::Editing>,
     /// Modification en cours dans le panneau des propriétés (une seule étape d'annulation).
     pub props_session: Option<(usize, usize)>,
     /// Échelle « pleine largeur », calculée au dessin (dépend de la largeur de la zone).
@@ -125,7 +133,7 @@ impl Default for ViewerState {
             scroll_to: None,
             pending_image: None,
             image_rx: None,
-            focus_text: false,
+            editing: None,
             props_session: None,
             fit: 1.0,
         }
@@ -138,6 +146,7 @@ impl ViewerState {
         self.current = 0;
         self.selected = None;
         self.drag = None;
+        self.editing = None;
         self.hits.clear();
         self.search_rx.clear();
         self.scroll_to = Some(0);
@@ -147,6 +156,10 @@ impl ViewerState {
     pub fn select(&mut self, sel: Option<(usize, usize)>) {
         if self.selected != sel {
             self.props_session = None;
+            // Une autre sélection termine la saisie en cours.
+            if self.editing.as_ref().map(|e| Some((e.page, e.idx)) != sel).unwrap_or(false) {
+                self.editing = None;
+            }
         }
         self.selected = sel;
     }
@@ -221,13 +234,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         return empty(app, ctx);
     }
     drop_abandoned_texts(app);
-    let mut keys_free = !ctx.wants_keyboard_input();
+    text_edit::keyboard(app, ctx);
+    let mut keys_free = !ctx.wants_keyboard_input() && app.viewer.editing.is_none();
     workspace(ctx, |ui| {
         tools_row(app, ui);
-        egui::SidePanel::left("viewer_thumbs").resizable(true).default_width(150.0).width_range(110.0..=260.0).frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_2))).show_inside(ui, |ui| thumbnails(app, ui));
-        egui::SidePanel::right("viewer_props").resizable(false).exact_width(270.0).frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_3))).show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| super::props::show(app, ui));
-        });
+        egui::SidePanel::left("viewer_thumbs")
+            .resizable(true)
+            .default_width(150.0)
+            .width_range(110.0..=260.0)
+            .frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_2)))
+            .show_inside(ui, |ui| thumbnails(app, ui));
+        egui::SidePanel::right("viewer_props").resizable(false).exact_width(270.0).frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_3))).show_inside(
+            ui,
+            |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| super::props::show(app, ui));
+            },
+        );
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tk::BG_PANEL)).show_inside(ui, |ui| pages_view(app, ui));
     });
     keys_free &= !ctx.wants_keyboard_input();
@@ -240,14 +262,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 /// n'apparaîtrait pas dans le PDF et gênerait la sélection.
 fn drop_abandoned_texts(app: &mut App) {
     let Some(doc) = app.doc.as_mut() else { return };
+    let editing = app.viewer.editing.as_ref().map(|e| (e.page, e.idx));
     let selected = app.viewer.selected;
+    let mut removed = false;
     for (pi, page) in doc.project.pages.iter_mut().enumerate() {
         let mut oi = 0;
         page.overlays.retain(|o| {
-            let keep = !matches!(o, Overlay::Text { text, .. } if text.trim().is_empty()) || selected == Some((pi, oi));
+            let keep = !matches!(o, Overlay::Text { text, .. } if text.is_empty()) || editing == Some((pi, oi));
+            removed |= !keep && selected == Some((pi, oi));
             oi += 1;
             keep
         });
+    }
+    if removed {
+        app.viewer.selected = None;
     }
 }
 
@@ -483,6 +511,10 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
             paint_hits(app, ui, i, geom);
             interact(app, ui, i, geom);
             paint_selection(app, ui, i, geom);
+            if app.viewer.editing.as_ref().map(|e| e.page == i).unwrap_or(false) {
+                let ctx = ui.ctx().clone();
+                text_edit::floating_bar(app, &ctx, i, geom);
+            }
         }
         if let Some(c) = current {
             app.viewer.current = c;
@@ -500,16 +532,30 @@ fn paint_hits(app: &App, ui: &egui::Ui, page: usize, geom: PageGeom) {
     }
 }
 
-fn handles(r: egui::Rect) -> [(Handle, Pos2); 4] {
-    [(Handle::TopLeft, r.left_top()), (Handle::TopRight, r.right_top()), (Handle::BottomLeft, r.left_bottom()), (Handle::BottomRight, r.right_bottom())]
+/// Poignées d'un élément : quatre coins et quatre milieux ; une zone de texte n'a que
+/// les côtés gauche et droit (sa hauteur suit le texte).
+fn handles(o: &Overlay, r: egui::Rect) -> Vec<(Handle, Pos2)> {
+    HANDLES
+        .iter()
+        .filter(|h| !matches!(o, Overlay::Text { .. }) || matches!(h, Handle::Left | Handle::Right))
+        .map(|h| {
+            let (ax, ay) = h.anchor();
+            (*h, r.min + Vec2::new(r.width() * ax, r.height() * ay))
+        })
+        .collect()
 }
 
 /// Élément sous le pointeur (le plus haut d'abord), avec une petite tolérance.
 fn hit_test(page: &model::PageRef, p: (f32, f32), tolerance: f32) -> Option<usize> {
-    page.overlays.iter().enumerate().rev().find(|(_, o)| {
-        let b = o.bounds();
-        Rect::new(b.x - tolerance, b.y - tolerance, b.w + 2.0 * tolerance, b.h + 2.0 * tolerance).contains(p.0, p.1)
-    }).map(|(i, _)| i)
+    page.overlays
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, o)| {
+            let b = o.bounds();
+            Rect::new(b.x - tolerance, b.y - tolerance, b.w + 2.0 * tolerance, b.h + 2.0 * tolerance).contains(p.0, p.1)
+        })
+        .map(|(i, _)| i)
 }
 
 fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
@@ -522,7 +568,13 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         _ => egui::CursorIcon::Crosshair,
     };
     let resp = resp.on_hover_cursor(cursor);
-    let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
+    // Zone de texte en cours de saisie : la souris place le curseur et sélectionne.
+    if text_edit::pointer(app, ui, i, geom, &resp) {
+        return;
+    }
+    let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
+        return;
+    };
     let p = geom.to_page(pos);
     let (pw, ph) = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
     let p = (p.0.clamp(0.0, pw), p.1.clamp(0.0, ph));
@@ -534,8 +586,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 let doc = app.doc.as_mut().unwrap();
                 // Poignée de l'élément sélectionné ?
                 let handle = app.viewer.selected.filter(|(pg, _)| *pg == i).and_then(|(_, oi)| {
-                    let b = doc.project.pages[i].overlays.get(oi)?.bounds();
-                    handles(geom.rect(b)).into_iter().find(|(_, hp)| hp.distance(pos) <= HANDLE * 1.5).map(|(h, _)| (h, b))
+                    let o = doc.project.pages[i].overlays.get(oi)?;
+                    let b = o.bounds();
+                    handles(o, geom.rect(b)).into_iter().find(|(_, hp)| hp.distance(pos) <= HANDLE * 1.5).map(|(h, _)| (h, b))
                 });
                 if let Some((handle, orig)) = handle {
                     doc.edit();
@@ -571,27 +624,23 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 }
             }
             Some(Drag::Resize { page, handle, orig }) if *page == i => {
-                // Le coin opposé reste fixe.
-                let anchor = match handle {
-                    Handle::TopLeft => (orig.right(), orig.bottom()),
-                    Handle::TopRight => (orig.x, orig.bottom()),
-                    Handle::BottomLeft => (orig.right(), orig.y),
-                    Handle::BottomRight => (orig.x, orig.y),
-                };
-                let mut r = Rect::from_corners(anchor, p);
+                // Proportions : réglage de l'élément (images : gardées), Maj inverse.
+                let shift = ui.input(|inp| inp.modifiers.shift);
+                let (handle, orig) = (*handle, *orig);
                 if let Some((_, oi)) = app.viewer.selected {
                     let overlays = &mut app.doc.as_mut().unwrap().project.pages[i].overlays;
                     if let Some(o) = overlays.get_mut(oi) {
-                        // Image : proportions gardées.
-                        if let Overlay::Image { image, .. } = o {
-                            r.h = r.w * image.aspect();
-                            if matches!(handle, Handle::TopLeft | Handle::TopRight) {
-                                r.y = anchor.1 - r.h;
+                        let keep = o.keeps_ratio() != shift;
+                        let r = geometry::resize_rect(orig, handle, p, keep, 4.0);
+                        match o {
+                            // Texte : seule la largeur change, la hauteur suit les lignes.
+                            Overlay::Text { rect, text } => {
+                                rect.x = r.x;
+                                rect.w = r.w.max(20.0);
+                                rect.h = text_edit::fit_height(text, rect.w);
                             }
+                            _ => o.set_bounds(r),
                         }
-                        r.w = r.w.max(4.0);
-                        r.h = r.h.max(4.0);
-                        o.set_bounds(r);
                     }
                 }
             }
@@ -607,9 +656,17 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
             Tool::Select => {
                 let doc = app.doc.as_ref().unwrap();
                 let hit = hit_test(&doc.project.pages[i], p, 3.0 / geom.scale);
+                let already = hit.is_some() && hit.map(|oi| (i, oi)) == app.viewer.selected;
+                let is_text = hit.map(|oi| matches!(doc.project.pages[i].overlays[oi], Overlay::Text { .. })).unwrap_or(false);
                 app.viewer.select(hit.map(|oi| (i, oi)));
-                if resp.double_clicked() && hit.is_some() {
-                    app.viewer.focus_text = true;
+                // Double-clic, ou clic sur une zone de texte déjà sélectionnée : saisie.
+                if is_text && (resp.double_clicked() || already) {
+                    let oi = hit.unwrap();
+                    let at = match &app.doc.as_ref().unwrap().project.pages[i].overlays[oi] {
+                        Overlay::Text { rect, text } => Some(crate::richtext::layout(text, rect.w).hit(p.0 - rect.x, p.1 - rect.y)),
+                        _ => None,
+                    };
+                    text_edit::start(app, i, oi, at);
                 }
             }
             Tool::Ink => finish_drag(app, i, Drag::Ink { page: i, points: vec![p] }, (pw, ph)),
@@ -621,7 +678,8 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         Some(Drag::Create { page, start, now }) if *page == i => {
             let stroke = egui::Stroke::new(1.0, tk::ACCENT_RUST);
             if tool == Tool::Line {
-                ui.painter().line_segment([geom.to_screen(*start), geom.to_screen(*now)], egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui()));
+                ui.painter()
+                    .line_segment([geom.to_screen(*start), geom.to_screen(*now)], egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui()));
             } else {
                 ui.painter().rect_stroke(geom.rect(Rect::from_corners(*start, *now)), 0.0, stroke, egui::StrokeKind::Middle);
             }
@@ -643,17 +701,25 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
             let r = Rect::from_corners(start, now);
             // Simple clic : taille par défaut à partir du point cliqué.
             let tiny = r.w < 3.0 && r.h < 3.0;
-            let sized = |w: f32, h: f32| if tiny { Rect::new(start.0, start.1, w.min(page_size.0 - start.0).max(20.0), h) } else { r };
+            let sized = |w: f32, h: f32| {
+                if tiny {
+                    Rect::new(start.0, start.1, w.min(page_size.0 - start.0).max(20.0), h)
+                } else {
+                    r
+                }
+            };
             match v.tool {
                 Tool::Text => {
-                    // Bloc vide : le texte se tape dans le panneau (indication affichée à l'écran seulement).
-                    let w = if tiny { 200.0 } else { r.w.max(20.0) };
-                    let rect = Rect::new(r.x, r.y, w.min(page_size.0 - r.x).max(20.0), model::text_box_height("", &v.style, w));
-                    Some(Overlay::Text { rect, text: String::new(), style: v.style })
+                    // Zone vide, saisie directe : un clic va jusqu'à la marge de droite,
+                    // un glisser choisit la largeur.
+                    let w = if tiny { text_edit::default_width(r.x, page_size.0) } else { r.w.max(20.0) };
+                    let text = RichText::new(v.style.into(), v.style.align);
+                    let rect = Rect::new(r.x, r.y, w, text_edit::fit_height(&text, w));
+                    Some(Overlay::Text { rect, text })
                 }
                 Tool::Image => v.pending_image.clone().map(|image| {
                     let w = if tiny { (image.rgba.width() as f32 * 0.75).min(page_size.0 * 0.5) } else { r.w.max(10.0) };
-                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image }
+                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image, keep_ratio: true }
                 }),
                 Tool::Rectangle => Some(Overlay::Shape { rect: sized(120.0, 60.0), kind: ShapeKind::Rectangle, stroke: Some(v.stroke), fill: v.fill }),
                 Tool::Ellipse => Some(Overlay::Shape { rect: sized(80.0, 80.0), kind: ShapeKind::Ellipse, stroke: Some(v.stroke), fill: v.fill }),
@@ -672,34 +738,38 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
     let page = &mut doc.edit().pages[i];
     page.overlays.push(overlay);
     let idx = page.overlays.len() - 1;
-    // Texte et image : on revient à la sélection, l'élément est prêt à être modifié.
+    // Texte et image : on revient à la sélection, l'élément est prêt à être modifié ;
+    // une nouvelle zone de texte est tout de suite en saisie.
     if is_text || app.viewer.tool == Tool::Image {
         app.viewer.tool = Tool::Select;
         app.viewer.pending_image = None;
         app.viewer.select(Some((i, idx)));
-        app.viewer.focus_text = is_text;
+        if is_text {
+            text_edit::start(app, i, idx, None);
+        }
     }
 }
 
 fn paint_selection(app: &App, ui: &egui::Ui, i: usize, geom: PageGeom) {
-    let Some((pg, oi)) = app.viewer.selected else { return };
+    let Some((pg, oi)) = app.viewer.selected else {
+        return;
+    };
     if pg != i {
         return;
     }
-    let Some(o) = app.doc.as_ref().and_then(|d| d.project.pages.get(i)).and_then(|p| p.overlays.get(oi)) else { return };
+    let Some(o) = app.doc.as_ref().and_then(|d| d.project.pages.get(i)).and_then(|p| p.overlays.get(oi)) else {
+        return;
+    };
+    // En saisie : cadre, curseur et sélection dessinés par l'éditeur.
+    if text_edit::is_editing(app, i, oi) {
+        return text_edit::paint(app, ui, i, geom);
+    }
     let r = geom.rect(o.bounds()).expand(2.0);
     let painter = ui.painter();
-    // Bloc de texte encore vide : indication à l'écran (jamais écrite dans le PDF).
-    if let Overlay::Text { text, style, .. } = o {
-        if text.is_empty() {
-            let font = egui::FontId::new(style.size * geom.scale, style.font.egui_family());
-            painter.text(r.left_top() + Vec2::splat(2.0), egui::Align2::LEFT_TOP, app.lang.t("viewer.new_text"), font, Color32::from_gray(150));
-        }
-    }
     for w in [[r.left_top(), r.right_top()], [r.right_top(), r.right_bottom()], [r.right_bottom(), r.left_bottom()], [r.left_bottom(), r.left_top()]] {
         painter.extend(egui::Shape::dashed_line(&w, egui::Stroke::new(1.0, tk::ACCENT_TEAL), 4.0, 3.0));
     }
-    for (_, p) in handles(geom.rect(o.bounds())) {
+    for (_, p) in handles(o, geom.rect(o.bounds())) {
         let h = egui::Rect::from_center_size(p, Vec2::splat(HANDLE * 1.4));
         painter.rect(h, 1.0, Color32::WHITE, egui::Stroke::new(1.0, tk::ACCENT_TEAL), egui::StrokeKind::Middle);
     }
