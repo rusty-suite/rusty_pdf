@@ -156,7 +156,14 @@ impl<'a> Canvas<'a> {
         } else if image.is_jpeg {
             PdfPageImageObject::new_from_jpeg_reader(self.doc, std::io::Cursor::new(image.encoded.clone()))?
         } else {
-            PdfPageImageObject::new(self.doc, &image::DynamicImage::ImageRgba8(image.rgba.clone()))?
+            // Pleine résolution, décodée maintenant puis libérée ; sans transparence, RVB
+            // (une couche de moins en mémoire et dans le fichier).
+            let full = image.decode_full().map_err(|e| {
+                log::warn!("Image illisible à l'enregistrement : {e}");
+                PdfiumError::ImageError
+            })?;
+            let full = if image.has_alpha { full } else { image::DynamicImage::ImageRgb8(full.to_rgb8()) };
+            PdfPageImageObject::new(self.doc, &full)?
         };
         // Un objet image occupe le carré unité : mis à l'échelle puis placé.
         let m = Matrix { a: rect.w, b: 0.0, c: 0.0, d: rect.h, e: 0.0, f: 0.0 }.then(self.at(rect.x, rect.bottom()));

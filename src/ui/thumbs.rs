@@ -67,8 +67,9 @@ impl Thumbs {
         self.images
             .entry(img.uid)
             .or_insert_with(|| {
-                let size = [img.rgba.width() as usize, img.rgba.height() as usize];
-                ctx.load_texture(format!("img-{}", img.uid), egui::ColorImage::from_rgba_unmultiplied(size, img.rgba.as_raw()), egui::TextureOptions::LINEAR)
+                // Aperçu réduit (voir `ImageData::preview`) : jamais l'image complète.
+                let size = [img.preview.width() as usize, img.preview.height() as usize];
+                ctx.load_texture(format!("img-{}", img.uid), egui::ColorImage::from_rgba_unmultiplied(size, img.preview.as_raw()), egui::TextureOptions::LINEAR)
             })
             .clone()
     }

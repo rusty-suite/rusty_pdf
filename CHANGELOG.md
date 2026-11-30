@@ -24,6 +24,10 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
   repousse de 30 jours.
 - Très grandes images refusées (« Memory limit exceeded ») : la limite de mémoire du
   décodeur est retirée, l'image est gardée en pleine résolution.
+- Plusieurs grandes images (photos de 30 Mo et plus) : la mémoire n'est plus saturée.
+  Seuls le fichier d'origine et un aperçu réduit (2048 px) sont gardés ; l'image complète
+  est décodée à l'enregistrement, une à la fois, et le PDF garde la pleine résolution.
+  L'aperçu reste sous la taille de texture des cartes graphiques.
 
 ## [0.6.0] - 2026-11-30
 

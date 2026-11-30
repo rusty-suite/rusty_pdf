@@ -419,7 +419,7 @@ impl Writer {
             return;
         };
         // Taille naturelle à 96 ppp, réduite à la largeur utile et à une page au plus.
-        let mut w = (img.rgba.width() as f32 * 0.75).min(width);
+        let mut w = (img.width as f32 * 0.75).min(width);
         let mut h = w * img.aspect();
         let max_h = self.bottom() - self.top();
         if h > max_h {
