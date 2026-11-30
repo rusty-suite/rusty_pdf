@@ -8,6 +8,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Lecteur PDF par défaut : proposé au démarrage (Oui / Plus tard / Ne plus demander) et
+  dans les paramètres ; sous Windows, la page « Applications par défaut » s'ouvre sur
+  Rusty PDF pour confirmer.
+- Clic droit dans l'explorateur (paramètres, section « Explorateur de fichiers ») :
+  « Ouvrir avec Rusty PDF » sur les PDF et « Convertir en PDF » sur les fichiers pris en
+  charge (Markdown, texte, images, documents bureautiques), PDF créé à côté de chaque fichier.
+- Ligne de commande `--convert <fichiers>` ; plusieurs fichiers sélectionnés sont regroupés
+  dans la fenêtre déjà ouverte.
+
+### Modifié
+- Recherche des mises à jour à chaque démarrage (et non plus une fois par jour).
+
 ## [0.4.1] - 2026-11-30
 
 ### Modifié
