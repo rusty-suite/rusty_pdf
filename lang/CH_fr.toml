@@ -401,3 +401,7 @@ prompt_never = "Ne plus demander"
 
 [window]
 failed = "Impossible d'ouvrir une nouvelle fenêtre"
+
+[tabs]
+close = "Fermer (clic du milieu)"
+new = "Nouveau document vierge dans un onglet (Ctrl+N)"

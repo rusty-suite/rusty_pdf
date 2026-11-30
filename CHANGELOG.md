@@ -8,6 +8,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Onglets de documents, comme dans un navigateur : chaque PDF ouvert (boîte « Ouvrir »,
+  explorateur, glisser-déposer, fusion, conversion, document vierge) s'ouvre dans un nouvel
+  onglet au lieu de remplacer le document en cours. Un clic affiche un document (sa vue et
+  sa sélection de pages sont gardées), × ou clic du milieu ferme l'onglet, + ouvre un
+  document vierge ; un point signale les modifications non enregistrées.
+
+### Modifié
+- Quitter avec plusieurs documents modifiés : chaque onglet concerné est affiché puis la
+  question « enregistrer ? » est posée pour lui.
+- Les PDF ouverts depuis l'explorateur vont dans un onglet de la fenêtre ouverte (le bouton
+  « Nouvelle fenêtre » reste disponible).
+
 ## [0.8.0] - 2026-11-30
 
 ### Ajouté

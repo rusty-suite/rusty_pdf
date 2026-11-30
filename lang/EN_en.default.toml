@@ -401,3 +401,7 @@ prompt_never = "Don't ask again"
 
 [window]
 failed = "Could not open a new window"
+
+[tabs]
+close = "Close (middle click)"
+new = "New blank document in a tab (Ctrl+N)"
