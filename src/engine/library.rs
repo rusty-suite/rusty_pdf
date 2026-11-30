@@ -49,9 +49,16 @@ fn ensure_extracted(data_dir: &Path) -> Result<PathBuf, String> {
     let dir = path.parent().ok_or("dossier PDFium")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // Écriture atomique : un lancement interrompu ne laisse pas de bibliothèque tronquée.
-    let tmp = path.with_extension("part");
+    // Fichier temporaire propre au processus : deux fenêtres lancées ensemble ne se gênent pas.
+    let tmp = path.with_extension(format!("part{}", std::process::id()));
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        // Une autre fenêtre l'a écrite (et peut-être déjà chargée) entre-temps : on la garde.
+        if !std::fs::read(&path).map(|d| sha256_hex(&d) == SHA256).unwrap_or(false) {
+            return Err(e.to_string());
+        }
+    }
     // Anciennes versions : supprimées (une seule bibliothèque gardée).
     if let Ok(entries) = std::fs::read_dir(data_dir.join("pdfium")) {
         for e in entries.flatten() {

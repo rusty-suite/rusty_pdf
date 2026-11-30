@@ -12,6 +12,7 @@ convert = "Umwandeln"
 stamp = "Rekursive Beschriftung"
 
 [toolbar]
+new_window = "Neues Fenster (Strg+Umschalt+N)"
 open = "Öffnen (Strg+O)"
 new = "Neues leeres Dokument (Strg+N)"
 save = "Speichern"
@@ -397,3 +398,6 @@ prompt_text = "Soll Rusty PDF Ihre PDF-Dateien öffnen?"
 prompt_yes = "Ja"
 prompt_later = "Später"
 prompt_never = "Nicht mehr fragen"
+
+[window]
+failed = "Neues Fenster konnte nicht geöffnet werden"
