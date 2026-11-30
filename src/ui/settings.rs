@@ -23,6 +23,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let office = crate::convert::office::find_soffice();
     let imported = crate::fonts::imported();
     let (mut import, mut remove) = (false, None);
+    let is_default = *app.explorer_default.get_or_insert_with(|| crate::explorer::pdf_type(&app.lang).is_default());
+    let (mut ex_open, mut ex_convert, mut make_default) = (app.settings.explorer_open, app.settings.explorer_convert, false);
     ui_kit::dialog(
         ctx,
         "settings",
@@ -46,6 +48,26 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui_kit::setting_row(ui, &lang.t("settings.autosave_interval"), None, |ui| {
                         ui.add(egui::DragValue::new(&mut interval).range(crate::recovery::INTERVAL_RANGE).suffix(" s"));
                     });
+                }
+                ui.separator();
+                // Intégration à l'explorateur de fichiers.
+                ui.label(Text::Heading.rich(lang.t("explorer.title")).color(tk::TEXT_PRIMARY));
+                let status = lang.t(if is_default { "explorer.default_yes" } else { "explorer.default_no" });
+                ui_kit::setting_row(ui, &lang.t("explorer.default_label"), Some(&status), |ui| {
+                    if !is_default && ui_kit::button(ui, &lang.t("explorer.default_btn"), ui_kit::ButtonKind::Secondary).clicked() {
+                        make_default = true;
+                    }
+                });
+                ui_kit::setting_row(ui, &lang.t("explorer.open_label"), Some(&lang.t("explorer.open_help")), |ui| {
+                    let text = lang.t(if ex_open { "settings.on" } else { "settings.off" });
+                    ui_kit::slider2(ui, &mut ex_open, &text);
+                });
+                ui_kit::setting_row(ui, &lang.t("explorer.convert_label"), Some(&lang.t("explorer.convert_help")), |ui| {
+                    let text = lang.t(if ex_convert { "settings.on" } else { "settings.off" });
+                    ui_kit::slider2(ui, &mut ex_convert, &text);
+                });
+                if cfg!(windows) {
+                    ui.label(Text::Label.rich(lang.t("explorer.win11_note")).color(tk::TEXT_MUTED));
                 }
                 ui.separator();
                 ui.label(Text::Heading.rich(lang.t("fonts.title")).color(tk::TEXT_PRIMARY));
@@ -101,6 +123,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         app.settings.autosave_interval = interval;
         app.save_settings();
     }
+    if ex_open != app.settings.explorer_open {
+        match crate::explorer::set_verb(&crate::explorer::open_verb(&app.lang), ex_open) {
+            Ok(()) => app.settings.explorer_open = ex_open,
+            Err(e) => {
+                app.toasts.push(rusty_ui::Tone::Error, app.lang.t("explorer.error"), e);
+            }
+        }
+        app.save_settings();
+    }
+    if ex_convert != app.settings.explorer_convert {
+        match crate::explorer::set_verb(&crate::explorer::convert_verb(&app.lang), ex_convert) {
+            Ok(()) => app.settings.explorer_convert = ex_convert,
+            Err(e) => {
+                app.toasts.push(rusty_ui::Tone::Error, app.lang.t("explorer.error"), e);
+            }
+        }
+        app.save_settings();
+    }
+    if make_default {
+        ask_default(app);
+    }
     if let Some(id) = remove {
         crate::fonts::remove(id);
     }
@@ -111,6 +154,67 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         app.start_update_check(true);
     }
     app.show_settings = open;
+    if !open {
+        // Relu à la prochaine ouverture (l'utilisateur a pu changer le choix dans Windows).
+        app.explorer_default = None;
+    }
+}
+
+/// Demande à devenir le lecteur PDF par défaut et indique la suite à l'utilisateur.
+fn ask_default(app: &mut App) {
+    match crate::explorer::request_default(&app.lang) {
+        Ok(rusty_core::shell::DefaultRequest::SettingsOpened) => {
+            app.toasts.push(rusty_ui::Tone::Info, app.lang.t("explorer.default_label"), app.lang.t("explorer.default_settings_opened"));
+        }
+        Ok(rusty_core::shell::DefaultRequest::Done) => {
+            app.toasts.push(rusty_ui::Tone::Success, app.lang.t("explorer.default_label"), app.lang.t("explorer.default_done"));
+        }
+        Err(e) => {
+                app.toasts.push(rusty_ui::Tone::Error, app.lang.t("explorer.error"), e);
+            }
+    }
+    app.explorer_default = None;
+}
+
+/// Question du démarrage : « Rusty PDF doit-il ouvrir vos PDF ? ».
+pub fn default_prompt(app: &mut App, ctx: &egui::Context) {
+    if !app.show_default_prompt {
+        return;
+    }
+    let lang = app.lang.clone();
+    let mut open = true;
+    let (mut yes, mut later, mut never) = (false, false, false);
+    ui_kit::dialog(
+        ctx,
+        "default_prompt",
+        ui_kit::icons::FILE,
+        &lang.t("explorer.prompt_title"),
+        &mut open,
+        |ui| {
+            ui.label(Text::Body.rich(lang.t("explorer.prompt_text")).color(tk::TEXT_PRIMARY));
+        },
+        |ui| {
+            if ui_kit::button(ui, &lang.t("explorer.prompt_yes"), ui_kit::ButtonKind::Primary).clicked() {
+                yes = true;
+            }
+            if ui_kit::button(ui, &lang.t("explorer.prompt_later"), ui_kit::ButtonKind::Secondary).clicked() {
+                later = true;
+            }
+            if ui_kit::button(ui, &lang.t("explorer.prompt_never"), ui_kit::ButtonKind::Quiet).clicked() {
+                never = true;
+            }
+        },
+    );
+    if yes {
+        ask_default(app);
+    }
+    if never {
+        app.settings.ask_default = false;
+        app.save_settings();
+    }
+    if yes || later || never || !open {
+        app.show_default_prompt = false;
+    }
 }
 
 /// Importe des polices TrueType choisies par l'utilisateur.
