@@ -1,0 +1,4 @@
+target/
+assets/img/icon.ico
+# Bibliothèque PDFium téléchargée par build.rs (vérifiée par SHA-256)
+vendor/
