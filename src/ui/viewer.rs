@@ -677,6 +677,7 @@ fn place_batch(app: &mut App, batch: &ImageBatch, loaded: Vec<(String, Result<Im
         return;
     }
     let (pw, ph) = batch.page_size;
+    let default_compression = app.settings.image_compression;
     let center = batch.at.unwrap_or((pw / 2.0, ph / 2.0));
     let n = images.len();
     let overlays = &mut doc.edit().pages[batch.page].overlays;
@@ -686,7 +687,7 @@ fn place_batch(app: &mut App, batch: &ImageBatch, loaded: Vec<(String, Result<Im
         let shift = 24.0 * k as f32 - 12.0 * (n as f32 - 1.0);
         let x = (center.0 - w / 2.0 + shift).clamp(0.0, (pw - w).max(0.0));
         let y = (center.1 - h / 2.0 + shift).clamp(0.0, (ph - h).max(0.0));
-        overlays.push(Overlay::Image { rect: Rect::new(x, y, w, h), image, keep_ratio: true, compression: None });
+        overlays.push(Overlay::Image { rect: Rect::new(x, y, w, h), image, keep_ratio: true, compression: default_compression });
     }
     let idx = overlays.len() - 1;
     app.viewer.tool = Tool::Select;
@@ -866,6 +867,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
 
 /// Crée l'élément dessiné (ou posé d'un clic).
 fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
+    let default_compression = app.settings.image_compression;
     let v = &app.viewer;
     let overlay = match drag {
         Drag::Ink { points, .. } => Some(Overlay::Ink { points, stroke: v.stroke }),
@@ -892,7 +894,7 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
                 Tool::Image => v.pending_image.clone().map(|image| {
                     // Clic : taille naturelle (dans la page) ; glisser : largeur choisie.
                     let w = if tiny { natural_size(&image, (page_size.0 - r.x, page_size.1 - r.y)).0 } else { r.w.max(10.0) };
-                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image, keep_ratio: true, compression: None }
+                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image, keep_ratio: true, compression: default_compression }
                 }),
                 Tool::Rectangle => Some(Overlay::Shape { rect: sized(120.0, 60.0), kind: ShapeKind::Rectangle, stroke: Some(v.stroke), fill: v.fill }),
                 Tool::Ellipse => Some(Overlay::Shape { rect: sized(80.0, 80.0), kind: ShapeKind::Ellipse, stroke: Some(v.stroke), fill: v.fill }),

@@ -351,6 +351,9 @@ done = "Split finished"
 done_text = "{count} file(s) created in {folder}"
 
 [settings]
+images_title = "Images"
+images_default = "Quality of added images"
+images_default_help = "Setting given to each image you add (drag and drop, Image tool). Each image can then be changed in its properties."
 title = "Settings"
 check_updates = "Check for updates"
 check_updates_help = "Looks for a new version at every start."

@@ -351,6 +351,9 @@ done = "Séparation terminée"
 done_text = "{count} fichier(s) créé(s) dans {folder}"
 
 [settings]
+images_title = "Images"
+images_default = "Qualité des images ajoutées"
+images_default_help = "Réglage donné à chaque image ajoutée (glisser-déposer, outil Image). Chaque image reste modifiable dans ses propriétés."
 title = "Paramètres"
 check_updates = "Rechercher les mises à jour"
 check_updates_help = "Cherche une nouvelle version à chaque démarrage."

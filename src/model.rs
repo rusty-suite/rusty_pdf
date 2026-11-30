@@ -109,7 +109,7 @@ pub struct ImageData {
 /// Compression d'une image à l'enregistrement : résolution à sa taille imprimée et
 /// qualité JPEG. Par défaut 200 ppp / 85 % : net à l'impression courante et à l'écran,
 /// pour un fichier bien plus léger que l'original.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Compression {
     pub dpi: u16,
     pub quality: u8,
@@ -164,7 +164,11 @@ impl ImageData {
 
     pub fn from_bytes(encoded: Vec<u8>) -> Result<ImageData, String> {
         let format = image::guess_format(&encoded).map_err(|e| e.to_string())?;
-        let rgba = image::load_from_memory_with_format(&encoded, format).map_err(|e| e.to_string())?.to_rgba8();
+        // Sans la limite de mémoire par défaut de la bibliothèque (512 Mo) : une photo
+        // ou un scan de très grande taille est accepté tel quel, sans réduction.
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&encoded), format);
+        reader.no_limits();
+        let rgba = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
         Ok(ImageData { is_jpeg: format == image::ImageFormat::Jpeg, encoded, rgba, uid: next_uid() })
     }
 

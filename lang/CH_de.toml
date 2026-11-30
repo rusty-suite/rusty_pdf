@@ -351,6 +351,9 @@ done = "Teilen abgeschlossen"
 done_text = "{count} Datei(en) erstellt in {folder}"
 
 [settings]
+images_title = "Bilder"
+images_default = "Qualität hinzugefügter Bilder"
+images_default_help = "Einstellung für jedes hinzugefügte Bild (Ziehen und Ablegen, Bild-Werkzeug). Jedes Bild bleibt in seinen Eigenschaften änderbar."
 title = "Einstellungen"
 check_updates = "Nach Updates suchen"
 check_updates_help = "Sucht bei jedem Start nach einer neuen Version."

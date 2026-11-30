@@ -14,6 +14,16 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
   95 %). Taille du fichier d'origine et taille estimée dans le PDF, calculée en arrière-plan.
 - « Appliquer à toutes les images » : même réglage de qualité pour toutes les images du
   document, en une étape d'annulation.
+- Paramètres : qualité des images ajoutées (originale ou compressée, résolution, qualité
+  JPEG), appliquée à chaque nouvelle image.
+
+### Corrigé
+- La question « lecteur PDF par défaut » revenait à chaque lancement : elle n'est plus
+  posée si Rusty PDF est déjà le lecteur par défaut (détection Windows 11 récent corrigée,
+  kit rusty_kit v0.7.1), ni après « Oui » ou « Ne plus demander » ; « Plus tard » la
+  repousse de 30 jours.
+- Très grandes images refusées (« Memory limit exceeded ») : la limite de mémoire du
+  décodeur est retirée, l'image est gardée en pleine résolution.
 
 ### Ajouté
 - Glisser-déposer d'images sur la page en cours d'édition : la page visée s'encadre

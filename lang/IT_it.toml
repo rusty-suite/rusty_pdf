@@ -351,6 +351,9 @@ done = "Divisione terminata"
 done_text = "{count} file creati in {folder}"
 
 [settings]
+images_title = "Immagini"
+images_default = "Qualità delle immagini aggiunte"
+images_default_help = "Impostazione data a ogni immagine aggiunta (trascinamento, strumento Immagine). Ogni immagine resta modificabile nelle sue proprietà."
 title = "Impostazioni"
 check_updates = "Cerca aggiornamenti"
 check_updates_help = "Cerca una nuova versione a ogni avvio."
