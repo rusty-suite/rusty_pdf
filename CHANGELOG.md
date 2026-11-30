@@ -8,6 +8,32 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.7.0] - 2026-11-30
+
+### Corrigé
+- « Définir par défaut » ouvrait un dossier au lieu de la page « Applications par défaut » de Windows (kit rusty_kit v0.7.2).
+
+### Ajouté
+- Compression réglable de chaque image (panneau des propriétés) : résolution à la taille
+  imprimée (72, 96, 150, 200, 300 ppp ou valeur libre de 36 à 1200) et qualité JPEG (30 à
+  95 %). Taille du fichier d'origine et taille estimée dans le PDF, calculée en arrière-plan.
+- « Appliquer à toutes les images » : même réglage de qualité pour toutes les images du
+  document, en une étape d'annulation.
+- Paramètres : qualité des images ajoutées (originale ou compressée, résolution, qualité
+  JPEG), appliquée à chaque nouvelle image.
+
+### Corrigé
+- La question « lecteur PDF par défaut » revenait à chaque lancement : elle n'est plus
+  posée si Rusty PDF est déjà le lecteur par défaut (détection Windows 11 récent corrigée,
+  kit rusty_kit v0.7.1), ni après « Oui » ou « Ne plus demander » ; « Plus tard » la
+  repousse de 30 jours.
+- Très grandes images refusées (« Memory limit exceeded ») : la limite de mémoire du
+  décodeur est retirée, l'image est gardée en pleine résolution.
+- Plusieurs grandes images (photos de 30 Mo et plus) : la mémoire n'est plus saturée.
+  Seuls le fichier d'origine et un aperçu réduit (2048 px) sont gardés ; l'image complète
+  est décodée à l'enregistrement, une à la fois, et le PDF garde la pleine résolution.
+  L'aperçu reste sous la taille de texture des cartes graphiques.
+
 ## [0.6.0] - 2026-11-30
 
 ### Ajouté

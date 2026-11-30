@@ -97,63 +97,111 @@ impl Default for Stroke {
 
 /// Image insérée : fichier d'origine (gardé tel quel, un JPEG reste un JPEG dans le PDF)
 /// et pixels décodés pour l'aperçu.
+///
+/// Mémoire : seuls le fichier d'origine et un aperçu réduit sont gardés. Une photo de
+/// 100 mégapixels décodée occupe 400 Mo ; on ne la décode en pleine résolution qu'à
+/// l'enregistrement (et pour estimer la taille compressée), une image à la fois. La
+/// qualité du PDF reste donc celle de l'original.
 #[derive(Debug)]
 pub struct ImageData {
     pub encoded: Vec<u8>,
     pub is_jpeg: bool,
-    pub rgba: image::RgbaImage,
+    /// Dimensions de l'image d'origine, en pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Un pixel au moins est transparent (JPEG ne garde pas la transparence).
+    pub has_alpha: bool,
+    /// Aperçu à l'écran, `PREVIEW_MAX` pixels au plus de côté (limite des cartes
+    /// graphiques et de la mémoire) ; jamais utilisé pour le PDF.
+    pub preview: image::RgbaImage,
     /// Identifiant unique : clé de la texture d'aperçu.
     pub uid: u64,
 }
 
-/// Résolution d'une image compressée, à sa taille imprimée : 200 ppp reste net à
-/// l'impression courante et à l'écran, pour un fichier bien plus léger.
-pub const COMPRESSED_DPI: f32 = 200.0;
+/// Côté maximal de l'aperçu à l'écran (net jusqu'à un zoom confortable, et sous la
+/// taille de texture acceptée par toutes les cartes graphiques).
+pub const PREVIEW_MAX: u32 = 2048;
 
-/// Qualité JPEG d'une image compressée.
-pub const COMPRESSED_QUALITY: u8 = 85;
+/// Compression d'une image à l'enregistrement : résolution à sa taille imprimée et
+/// qualité JPEG. Par défaut 200 ppp / 85 % : net à l'impression courante et à l'écran,
+/// pour un fichier bien plus léger que l'original.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Compression {
+    pub dpi: u16,
+    pub quality: u8,
+}
+
+impl Default for Compression {
+    fn default() -> Self {
+        Compression { dpi: 200, quality: 85 }
+    }
+}
+
+impl Compression {
+    /// Résolutions proposées (écran, impression courante, haute qualité).
+    pub const DPI_CHOICES: [u16; 5] = [72, 96, 150, 200, 300];
+    pub const DPI_RANGE: std::ops::RangeInclusive<u16> = 36..=1200;
+    pub const QUALITY_RANGE: std::ops::RangeInclusive<u8> = 30..=95;
+}
 
 impl ImageData {
     /// Résolution effective (points par pouce) à la largeur imprimée `width_pt`.
     pub fn dpi_at(&self, width_pt: f32) -> f32 {
-        self.rgba.width() as f32 / (width_pt.max(1.0) / 72.0)
+        self.width as f32 / (width_pt.max(1.0) / 72.0)
     }
 
-    /// true si un pixel au moins est transparent : JPEG ne garde pas la transparence.
-    pub fn has_alpha(&self) -> bool {
-        self.rgba.pixels().any(|p| p.0[3] < 255)
+    /// Image complète, décodée depuis le fichier d'origine (sans limite de mémoire).
+    pub fn decode_full(&self) -> Result<image::DynamicImage, String> {
+        decode(&self.encoded)
     }
 
-    /// Version compressée pour une largeur imprimée : réduite à `COMPRESSED_DPI` si elle
-    /// est plus fine (jamais agrandie), JPEG `COMPRESSED_QUALITY`. None : image
-    /// transparente (gardée sans perte) ou encodage impossible.
-    pub fn compressed_jpeg(&self, width_pt: f32, height_pt: f32) -> Option<Vec<u8>> {
-        if self.has_alpha() {
+    /// Version compressée pour une taille imprimée : réduite à `c.dpi` si elle est plus
+    /// fine (jamais agrandie), JPEG de qualité `c.quality`. None : image transparente
+    /// (gardée sans perte) ou encodage impossible.
+    pub fn compressed_jpeg(&self, width_pt: f32, height_pt: f32, c: Compression) -> Option<Vec<u8>> {
+        if self.has_alpha {
             return None;
         }
-        let target_w = ((width_pt / 72.0) * COMPRESSED_DPI).round().max(1.0) as u32;
-        let target_h = ((height_pt / 72.0) * COMPRESSED_DPI).round().max(1.0) as u32;
-        let rgb = image::DynamicImage::ImageRgba8(self.rgba.clone()).to_rgb8();
+        let dpi = f32::from(c.dpi.clamp(*Compression::DPI_RANGE.start(), *Compression::DPI_RANGE.end()));
+        let target_w = ((width_pt / 72.0) * dpi).round().max(1.0) as u32;
+        let target_h = ((height_pt / 72.0) * dpi).round().max(1.0) as u32;
+        let rgb = self.decode_full().ok()?.to_rgb8();
         let rgb = if target_w < rgb.width() && target_h < rgb.height() {
             image::imageops::resize(&rgb, target_w, target_h, image::imageops::FilterType::Lanczos3)
         } else {
             rgb
         };
         let mut out = vec![];
-        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, COMPRESSED_QUALITY);
+        let quality = c.quality.clamp(*Compression::QUALITY_RANGE.start(), *Compression::QUALITY_RANGE.end());
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
         rgb.write_with_encoder(enc).ok()?;
         Some(out)
     }
 
     pub fn from_bytes(encoded: Vec<u8>) -> Result<ImageData, String> {
         let format = image::guess_format(&encoded).map_err(|e| e.to_string())?;
-        let rgba = image::load_from_memory_with_format(&encoded, format).map_err(|e| e.to_string())?.to_rgba8();
-        Ok(ImageData { is_jpeg: format == image::ImageFormat::Jpeg, encoded, rgba, uid: next_uid() })
+        let full = decode(&encoded)?;
+        let (width, height) = (full.width(), full.height());
+        // Transparence : seulement si le format en a une (un JPEG n'en a jamais).
+        let has_alpha = full.color().has_alpha() && full.to_rgba8().pixels().any(|p| p.0[3] < 255);
+        // Aperçu réduit ; l'image complète est libérée aussitôt.
+        let preview = if width > PREVIEW_MAX || height > PREVIEW_MAX { full.thumbnail(PREVIEW_MAX, PREVIEW_MAX).to_rgba8() } else { full.to_rgba8() };
+        drop(full);
+        Ok(ImageData { is_jpeg: format == image::ImageFormat::Jpeg, encoded, width, height, has_alpha, preview, uid: next_uid() })
     }
 
     pub fn aspect(&self) -> f32 {
-        self.rgba.height().max(1) as f32 / self.rgba.width().max(1) as f32
+        self.height.max(1) as f32 / self.width.max(1) as f32
     }
+}
+
+/// Décode une image sans la limite de mémoire par défaut de la bibliothèque (512 Mo) :
+/// une photo ou un scan de très grande taille est accepté tel quel.
+fn decode(encoded: &[u8]) -> Result<image::DynamicImage, String> {
+    let format = image::guess_format(encoded).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(encoded), format);
+    reader.no_limits();
+    reader.decode().map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,13 +219,13 @@ pub enum Overlay {
         text: RichText,
     },
     /// `keep_ratio` : les poignées gardent les proportions de l'image (Maj inverse).
-    /// `compress` : à l'enregistrement, image réduite à `COMPRESSED_DPI` à sa taille
-    /// imprimée et réencodée en JPEG ; sinon (par défaut) l'original est gardé intact.
+    /// `compression` : à l'enregistrement, image réduite et réencodée en JPEG (voir
+    /// `Compression`) ; None (par défaut) : l'original est gardé intact.
     Image {
         rect: Rect,
         image: Arc<ImageData>,
         keep_ratio: bool,
-        compress: bool,
+        compression: Option<Compression>,
     },
     Shape {
         rect: Rect,
@@ -427,7 +475,7 @@ impl Project {
                 }
                 match o {
                     Overlay::Text { text, .. } => text.hash_into(&mut h),
-                    Overlay::Image { image, keep_ratio, compress, .. } => (image.uid, keep_ratio, compress).hash(&mut h),
+                    Overlay::Image { image, keep_ratio, compression, .. } => (image.uid, keep_ratio, compression).hash(&mut h),
                     Overlay::Shape { stroke, fill, .. } => {
                         stroke.map(|s| (s.color, s.width.to_bits())).hash(&mut h);
                         fill.hash(&mut h);
@@ -509,22 +557,40 @@ mod tests {
 
     fn picture(w: u32, h: u32, alpha: u8) -> ImageData {
         let rgba = image::RgbaImage::from_pixel(w, h, image::Rgba([200, 120, 40, alpha]));
-        ImageData { encoded: vec![], is_jpeg: false, rgba, uid: 0 }
+        let mut png = vec![];
+        image::DynamicImage::ImageRgba8(rgba).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        ImageData::from_bytes(png).unwrap()
+    }
+
+    #[test]
+    fn large_images_keep_a_small_preview_and_full_resolution() {
+        let big = picture(5000, 2500, 255);
+        assert_eq!((big.width, big.height), (5000, 2500));
+        assert!(big.preview.width() <= PREVIEW_MAX && big.preview.height() <= PREVIEW_MAX);
+        assert_eq!(big.preview.width(), PREVIEW_MAX);
+        // Le PDF reçoit toujours l'image complète.
+        assert_eq!(big.decode_full().unwrap().width(), 5000);
+        assert!(!big.has_alpha && picture(4, 4, 10).has_alpha);
     }
 
     #[test]
     fn compression_reduces_but_never_enlarges() {
         // 3000 px sur 72 pt (1 pouce) = 3000 ppp : réduit à 200 ppp.
         let big = picture(3000, 1500, 255);
-        let jpeg = big.compressed_jpeg(72.0, 36.0).unwrap();
+        let c = Compression::default();
+        let jpeg = big.compressed_jpeg(72.0, 36.0, c).unwrap();
         let out = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((out.width(), out.height()), (200, 100));
+        // Résolution choisie : 96 ppp sur un pouce = 96 px ; qualité plus basse = plus léger.
+        let low = big.compressed_jpeg(72.0, 36.0, Compression { dpi: 96, quality: 40 }).unwrap();
+        assert_eq!(image::load_from_memory(&low).unwrap().width(), 96);
+        assert!(low.len() < jpeg.len());
         // Déjà sous 200 ppp à cette taille : dimensions d'origine.
         let small = picture(100, 50, 255);
-        let out = image::load_from_memory(&small.compressed_jpeg(72.0, 36.0).unwrap()).unwrap();
+        let out = image::load_from_memory(&small.compressed_jpeg(72.0, 36.0, c).unwrap()).unwrap();
         assert_eq!((out.width(), out.height()), (100, 50));
         // Transparente : pas de JPEG (gardée sans perte).
-        assert!(picture(10, 10, 128).compressed_jpeg(72.0, 72.0).is_none());
+        assert!(picture(10, 10, 128).compressed_jpeg(72.0, 72.0, c).is_none());
         assert_eq!(big.dpi_at(72.0), 3000.0);
     }
 

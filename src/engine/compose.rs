@@ -104,7 +104,7 @@ pub fn write_images(pdfium: &'static Pdfium, paths: &[std::path::PathBuf], o: &C
         let bytes = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
         let img = ImageData::from_bytes(bytes).map_err(|e| format!("{} : {e}", path.display()))?;
         // Taille naturelle à 96 ppp.
-        let (iw, ih) = (img.rgba.width() as f32 * 0.75, img.rgba.height() as f32 * 0.75);
+        let (iw, ih) = (img.width as f32 * 0.75, img.height as f32 * 0.75);
         let (page_size, rect) = if o.image_on_paper {
             // Orientation suivie automatiquement : une image en largeur va sur une page en largeur.
             let orientation = if iw > ih { Orientation::Landscape } else { o.orientation };
@@ -117,7 +117,7 @@ pub fn write_images(pdfium: &'static Pdfium, paths: &[std::path::PathBuf], o: &C
         };
         let page = out.pages_mut().create_page_at_end(paper(page_size.0, page_size.1)).map_err(err)?;
         let mut canvas = Canvas::new(&mut out, page, &mut fonts, Rotation::R0, (0.0, 0.0));
-        canvas.image(rect, &img, false).map_err(err)?;
+        canvas.image(rect, &img, None).map_err(err)?;
         canvas.finish().map_err(err)?;
     }
     Ok(out)

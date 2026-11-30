@@ -25,6 +25,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let (mut import, mut remove) = (false, None);
     let is_default = *app.explorer_default.get_or_insert_with(|| crate::explorer::pdf_type(&app.lang).is_default());
     let (mut ex_open, mut ex_convert, mut make_default) = (app.settings.explorer_open, app.settings.explorer_convert, false);
+    let mut compression = app.settings.image_compression;
     ui_kit::dialog(
         ctx,
         "settings",
@@ -68,6 +69,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 });
                 if cfg!(windows) {
                     ui.label(Text::Label.rich(lang.t("explorer.win11_note")).color(tk::TEXT_MUTED));
+                }
+                ui.separator();
+                // Compression des images ajoutées (chaque image reste modifiable ensuite).
+                ui.label(Text::Heading.rich(lang.t("settings.images_title")).color(tk::TEXT_PRIMARY));
+                let options = [lang.t("props.image_original"), lang.t("props.image_compressed")];
+                let mut q = usize::from(compression.is_some());
+                ui_kit::setting_row(ui, &lang.t("settings.images_default"), Some(&lang.t("settings.images_default_help")), |ui| {
+                    if ui_kit::select(ui, "default_image_quality", &mut q, &options) {
+                        compression = (q == 1).then(crate::model::Compression::default);
+                    }
+                });
+                if let Some(c) = compression.as_mut() {
+                    ui_kit::setting_row(ui, &lang.t("props.image_dpi"), Some(&lang.t("props.image_dpi_help")), |ui| {
+                        ui.add(egui::DragValue::new(&mut c.dpi).range(crate::model::Compression::DPI_RANGE).suffix(" ppp"));
+                    });
+                    ui_kit::setting_row(ui, &lang.t("props.image_jpeg_quality"), Some(&lang.t("props.image_jpeg_quality_help")), |ui| {
+                        ui.add(egui::Slider::new(&mut c.quality, crate::model::Compression::QUALITY_RANGE).suffix(" %"));
+                    });
                 }
                 ui.separator();
                 ui.label(Text::Heading.rich(lang.t("fonts.title")).color(tk::TEXT_PRIMARY));
@@ -121,6 +140,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if (autosave, interval) != (app.settings.autosave, app.settings.autosave_interval) {
         app.settings.autosave = autosave;
         app.settings.autosave_interval = interval;
+        app.save_settings();
+    }
+    if compression != app.settings.image_compression {
+        app.settings.image_compression = compression;
         app.save_settings();
     }
     if ex_open != app.settings.explorer_open {
@@ -208,11 +231,14 @@ pub fn default_prompt(app: &mut App, ctx: &egui::Context) {
     if yes {
         ask_default(app);
     }
-    if never {
+    // Réponse mémorisée : « Oui » / « Ne plus demander » éteignent la question, « Plus
+    // tard » ou la fermeture la repoussent de 30 jours.
+    if yes || never {
         app.settings.ask_default = false;
-        app.save_settings();
     }
     if yes || later || never || !open {
+        app.settings.default_asked_at = crate::app::now_secs();
+        app.save_settings();
         app.show_default_prompt = false;
     }
 }

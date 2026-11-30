@@ -60,9 +60,29 @@ pub struct Settings {
     /// Clic droit « Convertir en PDF » sur les fichiers pris en charge.
     #[serde(default)]
     pub explorer_convert: bool,
-    /// Proposer au démarrage de devenir le lecteur PDF par défaut (« Ne plus demander » l'éteint).
+    /// Proposer au démarrage de devenir le lecteur PDF par défaut (« Oui » et « Ne plus
+    /// demander » l'éteignent).
     #[serde(default = "default_true")]
     pub ask_default: bool,
+    /// Dernière fois que la question a été posée (secondes Unix) : « Plus tard » la
+    /// repousse de `ASK_DEFAULT_AGAIN_SECS`.
+    #[serde(default)]
+    pub default_asked_at: u64,
+    /// Compression donnée aux images ajoutées (None = originale).
+    #[serde(default)]
+    pub image_compression: Option<crate::model::Compression>,
+}
+
+/// Délai avant de reposer la question du lecteur par défaut après « Plus tard » (30 jours).
+pub const ASK_DEFAULT_AGAIN_SECS: u64 = 30 * 24 * 3600;
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Faut-il poser la question au démarrage ? (pure, testée)
+pub fn should_ask_default(ask: bool, is_default: bool, asked_at: u64, now: u64) -> bool {
+    ask && !is_default && now.saturating_sub(asked_at) >= ASK_DEFAULT_AGAIN_SECS
 }
 
 fn default_true() -> bool {
@@ -87,6 +107,8 @@ impl Default for Settings {
             explorer_open: false,
             explorer_convert: false,
             ask_default: true,
+            default_asked_at: 0,
+            image_compression: None,
         }
     }
 }
@@ -374,7 +396,8 @@ impl App {
         // proposition (une fois par lancement) de devenir le lecteur PDF par défaut.
         let (tr, open, conv) = (app.lang.clone(), app.settings.explorer_open, app.settings.explorer_convert);
         std::thread::spawn(move || crate::explorer::refresh(&tr, open, conv));
-        app.show_default_prompt = app.settings.ask_default && !crate::explorer::pdf_type(&app.lang).is_default();
+        // Déjà lecteur par défaut, refusé ou repoussé : pas de question (voir `should_ask_default`).
+        app.show_default_prompt = should_ask_default(app.settings.ask_default, crate::explorer::pdf_type(&app.lang).is_default(), app.settings.default_asked_at, now_secs());
         app.handle_request(request);
         app
     }
@@ -1113,5 +1136,20 @@ impl eframe::App for App {
         if self.settings.autosave && self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod default_prompt_tests {
+    use super::*;
+
+    #[test]
+    fn the_question_is_not_asked_every_time() {
+        let now = 10_000_000;
+        assert!(should_ask_default(true, false, 0, now), "première fois");
+        assert!(!should_ask_default(true, true, 0, now), "déjà lecteur par défaut");
+        assert!(!should_ask_default(false, false, 0, now), "Oui / Ne plus demander");
+        assert!(!should_ask_default(true, false, now - 3600, now), "« Plus tard » il y a une heure");
+        assert!(should_ask_default(true, false, now - ASK_DEFAULT_AGAIN_SECS, now), "30 jours plus tard");
     }
 }
