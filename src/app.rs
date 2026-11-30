@@ -384,7 +384,9 @@ impl App {
             autosave_rx: None,
             work_dir,
         };
-        app.recovery = crate::recovery::list(&app.work_dir);
+        // Copies laissées par une fenêtre fermée ou plantée ; celles d'une autre fenêtre
+        // encore ouverte ne sont pas proposées.
+        app.recovery = crate::recovery::list_orphans(&app.work_dir);
         app.stamp.options = app.settings.stamp.clone();
         app.convert.options = app.settings.convert;
         app.print.options = app.settings.print.clone();
@@ -406,7 +408,22 @@ impl App {
     /// à côté de chaque fichier.
     pub fn handle_request(&mut self, request: crate::explorer::Request) {
         if !request.open.is_empty() {
-            self.request_open(request.open);
+            // Un document est déjà ouvert (ou en cours d'ouverture) : chaque PDF reçu
+            // s'ouvre dans sa propre fenêtre au lieu de remplacer celui-ci.
+            let busy = self.doc.is_some() || !self.opening.is_empty();
+            let (pdfs, others): (Vec<PathBuf>, Vec<PathBuf>) = request.open.into_iter().partition(|p| convert::kind_of(p) == InputKind::Pdf);
+            if busy {
+                for p in &pdfs {
+                    if let Err(e) = crate::explorer::spawn_window(Some(p)) {
+                        self.toasts.push(Tone::Error, self.lang.t("window.failed"), e.to_string());
+                    }
+                }
+                if !others.is_empty() {
+                    self.request_open(others);
+                }
+            } else {
+                self.request_open(pdfs.into_iter().chain(others).collect());
+            }
         }
         if !request.convert.is_empty() {
             ui::convert::convert_beside(self, request.convert);
@@ -463,6 +480,13 @@ impl App {
     // ── Ouverture ───────────────────────────────────────────────────────────────
 
     /// Boîte « Ouvrir » : PDF et tout ce qui peut être converti.
+    /// Nouvelle fenêtre vide (un autre document à côté de celui-ci).
+    pub fn new_window(&mut self) {
+        if let Err(e) = crate::explorer::spawn_window(None) {
+            self.toasts.push(Tone::Error, self.lang.t("window.failed"), e.to_string());
+        }
+    }
+
     pub fn browse_open(&mut self) {
         let exts = convert::all_extensions();
         let dialog = self.file_dialog().add_filter(self.lang.t("dialog.supported"), &exts).add_filter("PDF", &["pdf"]);
@@ -852,6 +876,7 @@ impl App {
         }
         let entry = crate::recovery::Entry {
             id: String::new(),
+            pid: std::process::id(),
             original: doc.project.path.clone(),
             title: doc.title(&lang),
             saved_at: chrono::Local::now().format("%d.%m.%Y %H:%M").to_string(),
@@ -1007,6 +1032,9 @@ impl App {
         let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
         if pressed(Modifiers::COMMAND, Key::O) {
             self.browse_open();
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
+            self.new_window();
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
             self.save_document(true, None);

@@ -8,6 +8,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.8.0] - 2026-11-30
+
+### Ajouté
+- Plusieurs documents ouverts en même temps, chacun dans sa fenêtre : un PDF ouvert depuis
+  l'explorateur (double-clic, « Ouvrir avec ») alors qu'un document est déjà ouvert s'ouvre
+  dans une nouvelle fenêtre au lieu de le remplacer. Bouton « Nouvelle fenêtre » et
+  Ctrl+Maj+N.
+
+### Corrigé
+- Copies de récupération : celle d'un document ouvert dans une autre fenêtre n'est plus
+  proposée comme si elle était orpheline.
+- Deux fenêtres lancées en même temps au premier démarrage : extraction de PDFium sûre.
+
 ## [0.7.1] - 2026-11-30
 
 ### Ajouté

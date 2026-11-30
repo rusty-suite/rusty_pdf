@@ -12,6 +12,7 @@ convert = "Convertir"
 stamp = "Annotation récursive"
 
 [toolbar]
+new_window = "Nouvelle fenêtre (Ctrl+Maj+N)"
 open = "Ouvrir (Ctrl+O)"
 new = "Nouveau document vierge (Ctrl+N)"
 save = "Enregistrer"
@@ -397,3 +398,6 @@ prompt_text = "Voulez-vous que Rusty PDF ouvre vos fichiers PDF ?"
 prompt_yes = "Oui"
 prompt_later = "Plus tard"
 prompt_never = "Ne plus demander"
+
+[window]
+failed = "Impossible d'ouvrir une nouvelle fenêtre"
