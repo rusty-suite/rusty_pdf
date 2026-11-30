@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.6.0] - 2026-11-30
+
 ### Ajouté
 - Glisser-déposer d'images sur la page en cours d'édition : la page visée s'encadre
   pendant le survol, l'image est posée au point de dépôt puis sélectionnée (déplacer,
