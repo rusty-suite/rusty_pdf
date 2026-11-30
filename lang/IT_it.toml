@@ -401,3 +401,7 @@ prompt_never = "Non chiedere più"
 
 [window]
 failed = "Impossibile aprire una nuova finestra"
+
+[tabs]
+close = "Chiudi (clic centrale)"
+new = "Nuovo documento vuoto in una scheda (Ctrl+N)"

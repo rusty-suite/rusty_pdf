@@ -1,7 +1,7 @@
 //! Questions : mot de passe d'un PDF protégé, modifications non enregistrées, fichiers
 //! déposés alors qu'un document est ouvert.
 
-use crate::app::{AfterSave, App, Confirm, OpenPurpose};
+use crate::app::{App, Confirm, OpenPurpose};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -191,9 +191,6 @@ fn confirm(app: &mut App, ctx: &egui::Context) {
         (Confirm::Unsaved(after), 2) => {
             if let Some(d) = app.doc.as_mut() {
                 d.dirty = false;
-            }
-            if let AfterSave::New = after {
-                app.close_document();
             }
             app.continue_after(ctx, after);
         }

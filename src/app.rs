@@ -198,13 +198,26 @@ pub enum Confirm {
     Dropped(Vec<PathBuf>),
 }
 
+/// Onglet mis de côté : son document et l'état de l'éditeur (vue, sélection de pages).
+pub struct ParkedTab {
+    pub doc: Doc,
+    pub viewer: ui::viewer::ViewerState,
+    pub pages: ui::pages::PagesState,
+}
+
+/// Onglet de la barre des documents. `parked` vide : c'est l'onglet actif, dont le
+/// document est `App::doc` (le reste du programme ne travaille que sur celui-là).
+pub struct TabSlot {
+    pub parked: Option<ParkedTab>,
+}
+
 /// Action reprise une fois la question des modifications réglée.
 #[derive(Clone, Debug)]
 pub enum AfterSave {
-    Open(Vec<PathBuf>),
+    /// Fermer l'onglet actif.
     Close,
+    /// Quitter (onglet par onglet, voir `continue_after`).
     Quit,
-    New,
 }
 
 /// Enregistrement en cours.
@@ -273,6 +286,9 @@ pub struct App {
     /// Rusty PDF est-il le lecteur PDF par défaut ? Lu à l'ouverture des paramètres
     /// (None = à relire), pas à chaque image.
     pub explorer_default: Option<bool>,
+    /// Onglets des documents ouverts (voir `TabSlot`) et index de l'onglet actif.
+    pub tabs: Vec<TabSlot>,
+    pub active_tab: usize,
     /// Position du pointeur au dépôt de fichiers (page et point d'insertion des images).
     pub pointer_at_drop: Option<egui::Pos2>,
     pub show_update: bool,
@@ -347,6 +363,8 @@ impl App {
             show_settings: false,
             show_default_prompt: false,
             explorer_default: None,
+            tabs: vec![],
+            active_tab: 0,
             pointer_at_drop: None,
             show_update: false,
             online: None,
@@ -408,22 +426,8 @@ impl App {
     /// à côté de chaque fichier.
     pub fn handle_request(&mut self, request: crate::explorer::Request) {
         if !request.open.is_empty() {
-            // Un document est déjà ouvert (ou en cours d'ouverture) : chaque PDF reçu
-            // s'ouvre dans sa propre fenêtre au lieu de remplacer celui-ci.
-            let busy = self.doc.is_some() || !self.opening.is_empty();
-            let (pdfs, others): (Vec<PathBuf>, Vec<PathBuf>) = request.open.into_iter().partition(|p| convert::kind_of(p) == InputKind::Pdf);
-            if busy {
-                for p in &pdfs {
-                    if let Err(e) = crate::explorer::spawn_window(Some(p)) {
-                        self.toasts.push(Tone::Error, self.lang.t("window.failed"), e.to_string());
-                    }
-                }
-                if !others.is_empty() {
-                    self.request_open(others);
-                }
-            } else {
-                self.request_open(pdfs.into_iter().chain(others).collect());
-            }
+            // Chaque PDF reçu s'ouvre dans un nouvel onglet de cette fenêtre.
+            self.request_open(request.open);
         }
         if !request.convert.is_empty() {
             ui::convert::convert_beside(self, request.convert);
@@ -499,17 +503,14 @@ impl App {
     }
 
     /// Ouvrir des fichiers, en demandant d'abord quoi faire des modifications en cours.
+    /// Chaque PDF s'ouvre dans son onglet : le document en cours n'est jamais remplacé,
+    /// aucune question n'est donc nécessaire.
     pub fn request_open(&mut self, paths: Vec<PathBuf>) {
-        let has_pdf = paths.iter().any(|p| convert::kind_of(p) == InputKind::Pdf);
-        if has_pdf && self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
-            self.confirm = Some(Confirm::Unsaved(AfterSave::Open(paths)));
-        } else {
-            self.open_paths(paths);
-        }
+        self.open_paths(paths);
     }
 
-    /// Ouvre sans question : le premier PDF devient le document (les suivants y sont ajoutés),
-    /// les autres fichiers vont dans la conversion.
+    /// Ouvre sans question : chaque PDF dans un nouvel onglet, les autres fichiers vont
+    /// dans la conversion.
     pub fn open_paths(&mut self, paths: Vec<PathBuf>) {
         let (pdfs, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| convert::kind_of(p) == InputKind::Pdf);
         let unsupported: Vec<&PathBuf> = others.iter().filter(|p| convert::kind_of(p) == InputKind::Unsupported).collect();
@@ -522,9 +523,8 @@ impl App {
             self.convert.add_files(convertible);
             self.section = Section::Convert;
         }
-        for (i, p) in pdfs.into_iter().enumerate() {
-            let purpose = if i == 0 { OpenPurpose::Document } else { OpenPurpose::Insert { at: usize::MAX } };
-            self.open_pdf(p, purpose, None);
+        for p in pdfs {
+            self.open_pdf(p, OpenPurpose::Document, None);
         }
     }
 
@@ -555,7 +555,7 @@ impl App {
         self.sources.push(info.clone());
         match purpose {
             OpenPurpose::Document => {
-                self.close_document();
+                self.new_tab();
                 let mut project = Project { path: Some(path.clone()), ..Project::default() };
                 project.insert_source(&info, None);
                 self.doc = Some(Doc::new(project, vec![id]));
@@ -567,7 +567,7 @@ impl App {
                 let Some(entry) = self.restoring.take() else {
                     return;
                 };
-                self.close_document();
+                self.new_tab();
                 let mut project = Project { path: entry.original.clone(), ..Project::default() };
                 project.insert_source(&info, None);
                 let mut doc = Doc::new(project, vec![id]);
@@ -594,7 +594,8 @@ impl App {
         }
     }
 
-    /// Ferme le document de l'éditeur (sans question) et libère ses sources.
+    /// Ferme le document de l'onglet actif (sans question), libère ses sources et affiche
+    /// l'onglet voisin.
     pub fn close_document(&mut self) {
         if let Some(doc) = self.doc.take() {
             // Fermer est un choix explicite (enregistré, ou « Ne pas enregistrer ») : plus
@@ -604,12 +605,102 @@ impl App {
         }
         self.viewer.reset();
         self.pages.clear();
+        if self.tabs.get(self.active_tab).is_some_and(|t| t.parked.is_none()) {
+            self.tabs.remove(self.active_tab);
+        }
+        if self.tabs.is_empty() {
+            self.active_tab = 0;
+            return;
+        }
+        let i = self.active_tab.min(self.tabs.len() - 1);
+        if let Some(t) = self.tabs[i].parked.take() {
+            self.doc = Some(t.doc);
+            self.viewer = t.viewer;
+            self.pages = t.pages;
+        }
+        self.active_tab = i;
+    }
+
+    /// Met le document actif de côté et prépare un nouvel onglet actif, vide, qui va
+    /// recevoir un document.
+    pub fn new_tab(&mut self) {
+        if let Some(doc) = self.doc.take() {
+            let parked = ParkedTab { doc, viewer: std::mem::take(&mut self.viewer), pages: std::mem::take(&mut self.pages) };
+            match self.tabs.get_mut(self.active_tab) {
+                Some(slot) if slot.parked.is_none() => slot.parked = Some(parked),
+                _ => self.tabs.push(TabSlot { parked: Some(parked) }),
+            }
+        } else if self.tabs.get(self.active_tab).is_some_and(|t| t.parked.is_none()) {
+            // Onglet actif déjà vide : réutilisé.
+            self.viewer.reset();
+            self.pages.clear();
+            return;
+        }
+        self.tabs.push(TabSlot { parked: None });
+        self.active_tab = self.tabs.len() - 1;
+        self.viewer.reset();
+        self.pages.clear();
+    }
+
+    /// Affiche l'onglet `i` (le document actif est mis de côté avec son état).
+    pub fn switch_tab(&mut self, i: usize) {
+        if i == self.active_tab || i >= self.tabs.len() {
+            return;
+        }
+        let Some(target) = self.tabs[i].parked.take() else { return };
+        if let Some(doc) = self.doc.take() {
+            let parked = ParkedTab { doc, viewer: std::mem::take(&mut self.viewer), pages: std::mem::take(&mut self.pages) };
+            if let Some(slot) = self.tabs.get_mut(self.active_tab) {
+                slot.parked = Some(parked);
+            }
+        }
+        self.doc = Some(target.doc);
+        self.viewer = target.viewer;
+        self.pages = target.pages;
+        self.active_tab = i;
+        self.section = Section::Document;
+    }
+
+    /// Titre et état « modifié » de chaque onglet, dans l'ordre de la barre.
+    pub fn tab_titles(&self) -> Vec<(String, Option<PathBuf>, bool)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let doc = if i == self.active_tab && t.parked.is_none() { self.doc.as_ref() } else { t.parked.as_ref().map(|p| &p.doc) }?;
+                Some((doc.title(&self.lang), doc.project.path.clone(), doc.dirty))
+            })
+            .collect()
+    }
+
+    /// Premier onglet avec des modifications non enregistrées (l'actif d'abord).
+    pub fn first_dirty_tab(&self) -> Option<usize> {
+        if self.doc.as_ref().is_some_and(|d| d.dirty) {
+            return Some(self.active_tab);
+        }
+        self.tabs.iter().position(|t| t.parked.as_ref().is_some_and(|p| p.doc.dirty))
+    }
+
+    /// Fermer l'onglet `i` : affiché d'abord, puis question si des modifications ne sont
+    /// pas enregistrées.
+    pub fn request_close_tab(&mut self, i: usize) {
+        self.switch_tab(i);
+        self.request_close_document();
     }
 
     /// Libère les sources qui ne servent plus à aucun écran.
     pub fn release(&mut self, ids: Vec<SourceId>) {
-        let keep: Vec<SourceId> =
-            self.doc.iter().flat_map(|d| d.owned.clone()).chain(self.merge.owned.iter().copied()).chain(self.convert.owned()).chain(self.stamp.owned()).collect();
+        // Sources encore utilisées : document actif, onglets mis de côté, autres écrans.
+        let parked = self.tabs.iter().filter_map(|t| t.parked.as_ref()).flat_map(|p| p.doc.owned.clone());
+        let keep: Vec<SourceId> = self
+            .doc
+            .iter()
+            .flat_map(|d| d.owned.clone())
+            .chain(parked)
+            .chain(self.merge.owned.iter().copied())
+            .chain(self.convert.owned())
+            .chain(self.stamp.owned())
+            .collect();
         for id in ids {
             if !keep.contains(&id) {
                 self.engine.close(id);
@@ -621,11 +712,8 @@ impl App {
 
     /// Nouveau document vierge (une page au format de conversion par défaut).
     pub fn new_document(&mut self) {
-        if self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
-            self.confirm = Some(Confirm::Unsaved(AfterSave::New));
-            return;
-        }
-        self.close_document();
+        // Nouvel onglet : le document en cours reste ouvert à côté.
+        self.new_tab();
         let o = self.convert.options;
         let project = Project { pages: vec![crate::model::PageRef::blank(o.paper.size_pt(o.orientation))], path: None };
         let mut doc = Doc::new(project, vec![]);
@@ -636,7 +724,7 @@ impl App {
 
     /// Projet produit ailleurs (fusion, conversion) qui devient le document de l'éditeur.
     pub fn adopt_project(&mut self, project: Project, owned: Vec<SourceId>) {
-        self.close_document();
+        self.new_tab();
         let mut doc = Doc::new(project, owned);
         doc.dirty = true;
         self.doc = Some(doc);
@@ -704,17 +792,21 @@ impl App {
     /// Reprend l'action suspendue par la question des modifications.
     pub fn continue_after(&mut self, ctx: &egui::Context, after: AfterSave) {
         match after {
-            AfterSave::Open(paths) => self.open_paths(paths),
             AfterSave::Close => self.close_document(),
-            AfterSave::New => {
-                if let Some(d) = self.doc.as_mut() {
-                    d.dirty = false;
-                }
-                self.new_document()
-            }
             AfterSave::Quit => {
-                self.allow_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                // Onglet réglé (enregistré ou abandonné) : fermé, puis l'onglet suivant
+                // avec des modifications ; la fenêtre se ferme quand il n'en reste plus.
+                self.close_document();
+                match self.first_dirty_tab() {
+                    Some(i) => {
+                        self.switch_tab(i);
+                        self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
+                    }
+                    None => {
+                        self.allow_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
             }
         }
     }
@@ -1093,9 +1185,13 @@ impl eframe::App for App {
         self.shortcuts(ctx);
 
         // Fermeture de la fenêtre avec des modifications : question d'abord.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
+        // (tous les onglets : celui qui a des modifications est affiché avant la question).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            if let Some(i) = self.first_dirty_tab() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.switch_tab(i);
+                self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
+            }
         }
 
         // Fichiers déposés sur la fenêtre (hors zones de dépôt propres aux écrans).
