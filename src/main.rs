@@ -18,6 +18,7 @@ mod lang;
 mod model;
 mod paper;
 mod print;
+mod recovery;
 mod stamp;
 mod ui;
 

@@ -274,7 +274,14 @@ fn empty(app: &mut App, ctx: &egui::Context) {
                 ui.label(Text::Heading.rich(l.t("doc.recent")).color(tk::TEXT_PRIMARY));
                 for p in recent {
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let r = ui.add(egui::Button::new(Text::Body.rich(format!("{}  {name}", ui_kit::icons::FILE))).frame(false)).on_hover_text(p.display().to_string());
+                    // Icône dans sa propre police (la police du texte n'a pas ce glyphe).
+                    let r = ui
+                        .horizontal(|ui| {
+                            ui.label(ui_kit::icons::rich(ui_kit::icons::FILE, 16.0).color(tk::TEXT_SECONDARY));
+                            ui.add(egui::Button::new(Text::Body.rich(&name)).frame(false))
+                        })
+                        .inner
+                        .on_hover_text(p.display().to_string());
                     if r.clicked() {
                         app.request_open(vec![p]);
                     }

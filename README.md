@@ -56,6 +56,10 @@ Fait partie de la **Rusty Suite**.
   pages (page d'un PDF source, page vierge, rotation, format, éléments ajoutés). Le PDF
   n'est écrit qu'à l'enregistrement, dans un fichier temporaire renommé ensuite : une
   coupure ne laisse jamais de fichier tronqué.
+- **Copie de récupération** : tant que le document a des modifications non enregistrées,
+  une copie complète est écrite régulièrement dans le dossier `recovery` de l'application
+  (30 s par défaut, réglable dans les paramètres). Après un plantage, elle est proposée au
+  lancement suivant ; elle disparaît dès que le document est enregistré ou fermé.
 - Les éléments ajoutés sont écrits dans le contenu des pages : ils s'affichent et
   s'impriment dans tous les lecteurs PDF.
 - Les textes en écriture d'Europe occidentale utilisent les polices standard des PDF

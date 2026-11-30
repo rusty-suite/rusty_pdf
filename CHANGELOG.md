@@ -8,6 +8,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Copie de récupération automatique : tant qu'un document a des modifications non enregistrées, une copie complète est gardée dans le dossier de l'application (toutes les 30 s par défaut, réglable de 10 s à 10 min, désactivable). Après un plantage ou une fermeture forcée, Rusty PDF propose de la récupérer au lancement suivant ; le fichier d'origine n'est écrit qu'à l'enregistrement.
+
+### Corrigé
+- Liste des fichiers récents : l'icône de fichier s'affichait comme un caractère parasite.
+
 ## [0.1.1] - 2026-11-30
 
 ### Corrigé
