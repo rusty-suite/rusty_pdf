@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- « Définir par défaut » ouvrait un dossier au lieu de la page « Applications par défaut » de Windows (kit rusty_kit v0.7.2).
+
 ### Ajouté
 - Compression réglable de chaque image (panneau des propriétés) : résolution à la taille
   imprimée (72, 96, 150, 200, 300 ppp ou valeur libre de 36 à 1200) et qualité JPEG (30 à
