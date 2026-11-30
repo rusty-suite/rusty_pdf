@@ -12,6 +12,7 @@
 mod app;
 mod convert;
 mod engine;
+mod explorer;
 mod fonts;
 mod geometry;
 mod lang;
@@ -25,7 +26,6 @@ mod stamp;
 mod ui;
 
 use rusty_core::{instance, journal, settings, update};
-use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
     let work_dir = rusty_core::paths::data_dir(app::APP_ID);
@@ -38,11 +38,10 @@ fn main() -> eframe::Result<()> {
         update::Startup::RolledBack(v) => Some(v),
         update::Startup::Normal => None,
     };
-    // Fichiers passés en argument (« Ouvrir avec », glisser sur l'exécutable).
+    // Fichiers passés en argument (« Ouvrir avec », clic droit, glisser sur l'exécutable).
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let files: Vec<PathBuf> = args.iter().map(PathBuf::from).filter(|p| p.is_file()).collect();
-    // Chemins absolus : l'instance déjà ouverte n'a pas le même dossier courant.
-    let forwarded: Vec<String> = files.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()).display().to_string()).collect();
+    let request = explorer::parse_args(&args);
+    let forwarded = explorer::forward_args(&request);
     let args_rx = match instance::start(app::APP_ID, &forwarded) {
         instance::Instance::Primary(rx) => rx,
         instance::Instance::Secondary => return Ok(()),
@@ -62,5 +61,5 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(app::APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, files)))))
+    eframe::run_native(app::APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, request)))))
 }

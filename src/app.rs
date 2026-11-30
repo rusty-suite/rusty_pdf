@@ -54,6 +54,15 @@ pub struct Settings {
     /// Intervalle entre deux copies, en secondes.
     #[serde(default = "default_autosave_interval")]
     pub autosave_interval: u32,
+    /// Clic droit « Ouvrir avec Rusty PDF » sur les PDF.
+    #[serde(default)]
+    pub explorer_open: bool,
+    /// Clic droit « Convertir en PDF » sur les fichiers pris en charge.
+    #[serde(default)]
+    pub explorer_convert: bool,
+    /// Proposer au démarrage de devenir le lecteur PDF par défaut (« Ne plus demander » l'éteint).
+    #[serde(default = "default_true")]
+    pub ask_default: bool,
 }
 
 fn default_true() -> bool {
@@ -75,6 +84,9 @@ impl Default for Settings {
             last_dir: None,
             autosave: true,
             autosave_interval: crate::recovery::DEFAULT_INTERVAL,
+            explorer_open: false,
+            explorer_convert: false,
+            ask_default: true,
         }
     }
 }
@@ -234,6 +246,11 @@ pub struct App {
     pub zones: ui_kit::Zones,
     pub show_language: bool,
     pub show_settings: bool,
+    /// Question « lecteur PDF par défaut ? » affichée au démarrage.
+    pub show_default_prompt: bool,
+    /// Rusty PDF est-il le lecteur PDF par défaut ? Lu à l'ouverture des paramètres
+    /// (None = à relire), pas à chaque image.
+    pub explorer_default: Option<bool>,
     pub show_update: bool,
     pub online: Option<bool>,
     net_rx: Option<Receiver<bool>>,
@@ -285,7 +302,7 @@ impl App {
         settings: Settings,
         args_rx: Receiver<Vec<String>>,
         rolled_back: Option<String>,
-        files: Vec<PathBuf>,
+        request: crate::explorer::Request,
     ) -> Self {
         ui_kit::install(&cc.egui_ctx);
         // Polices importées par l'utilisateur, avant leur ajout à l'aperçu.
@@ -304,6 +321,8 @@ impl App {
             zones: ui_kit::Zones::default(),
             show_language: false,
             show_settings: false,
+            show_default_prompt: false,
+            explorer_default: None,
             show_update: false,
             online: None,
             net_rx: Some(rusty_core::net::check_in_background(user_agent())),
@@ -348,10 +367,24 @@ impl App {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
             app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
         }
-        if !files.is_empty() {
-            app.open_paths(files);
-        }
+        // Entrées de l'explorateur réécrites avec l'emplacement actuel du programme, et
+        // proposition (une fois par lancement) de devenir le lecteur PDF par défaut.
+        let (tr, open, conv) = (app.lang.clone(), app.settings.explorer_open, app.settings.explorer_convert);
+        std::thread::spawn(move || crate::explorer::refresh(&tr, open, conv));
+        app.show_default_prompt = app.settings.ask_default && !crate::explorer::pdf_type(&app.lang).is_default();
+        app.handle_request(request);
         app
+    }
+
+    /// Fichiers reçus (démarrage ou second lancement) : PDF ouverts, `--convert` converti
+    /// à côté de chaque fichier.
+    pub fn handle_request(&mut self, request: crate::explorer::Request) {
+        if !request.open.is_empty() {
+            self.request_open(request.open);
+        }
+        if !request.convert.is_empty() {
+            ui::convert::convert_beside(self, request.convert);
+        }
     }
 
     pub fn save_settings(&mut self) {
@@ -877,10 +910,8 @@ impl App {
         // Second lancement : fichiers transmis ouverts ici, fenêtre ramenée au premier plan.
         let received: Vec<Vec<String>> = self.args_rx.try_iter().collect();
         if !received.is_empty() {
-            let files: Vec<PathBuf> = received.into_iter().flatten().map(PathBuf::from).filter(|p| p.is_file()).collect();
-            if !files.is_empty() {
-                self.request_open(files);
-            }
+            let args: Vec<String> = received.into_iter().flatten().collect();
+            self.handle_request(crate::explorer::parse_args(&args));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
@@ -935,6 +966,7 @@ impl App {
             self.reload_language(ctx);
         }
         ui::settings::show(self, ctx);
+        ui::settings::default_prompt(self, ctx);
         if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {
             let installing = self.install_rx.is_some();
             if ui_kit::update_window(ctx, &mut self.show_update, &tr, &v, installing) == ui_kit::UpdateChoice::Install && !installing {

@@ -131,6 +131,31 @@ fn sibling_pdf(input: &Path) -> PathBuf {
     p
 }
 
+/// Clic droit « Convertir en PDF » : un PDF à côté de chaque fichier, sans autre question.
+/// Pendant une conversion de ce type, les nouveaux fichiers rejoignent la file.
+pub fn convert_beside(app: &mut App, files: Vec<PathBuf>) {
+    let files: Vec<PathBuf> = files.into_iter().filter(|f| !matches!(convert::kind_of(f), InputKind::Unsupported | InputKind::Pdf)).collect();
+    if files.is_empty() {
+        return;
+    }
+    app.section = crate::app::Section::Convert;
+    if let Some(run) = app.convert.run.as_mut().filter(|r| r.target == Target::PerFile) {
+        run.total += files.len();
+        run.queue.extend(files.iter().cloned());
+        app.convert.add_files(files);
+        return;
+    }
+    if app.convert.run.is_none() {
+        app.convert.files.clear();
+        app.convert.selected = 0;
+        app.convert.add_files(files);
+        start_run(app, Target::PerFile);
+    } else {
+        // Autre conversion en cours : les fichiers attendent dans la liste.
+        app.convert.add_files(files);
+    }
+}
+
 fn start_run(app: &mut App, target: Target) {
     let files = app.convert.files.clone();
     let mut run = Run { total: files.len(), target, queue: files, current: None, opening: vec![], sources: vec![], written: 0, errors: vec![] };
