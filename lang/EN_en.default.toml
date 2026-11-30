@@ -80,6 +80,8 @@ ink = "Freehand"
 ink_help = "Draw freehand: signature, handwritten note, circle around a passage."
 
 [viewer]
+page_add = "Add a blank page after this one"
+page_remove = "Remove this page (Ctrl+Z to undo)"
 undo = "Undo (Ctrl+Z)"
 redo = "Redo (Ctrl+Y)"
 zoom_in = "Zoom in"

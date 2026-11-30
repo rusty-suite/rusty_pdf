@@ -80,6 +80,8 @@ ink = "Freihand"
 ink_help = "Freihand zeichnen: Unterschrift, handschriftliche Notiz, Kreis um eine Stelle."
 
 [viewer]
+page_add = "Leere Seite nach dieser einfügen"
+page_remove = "Diese Seite entfernen (Strg+Z zum Rückgängigmachen)"
 undo = "Rückgängig (Strg+Z)"
 redo = "Wiederholen (Strg+Y)"
 zoom_in = "Vergrößern"
