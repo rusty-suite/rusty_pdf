@@ -8,8 +8,6 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
-## [0.6.0] - 2026-11-30
-
 ### Ajouté
 - Compression réglable de chaque image (panneau des propriétés) : résolution à la taille
   imprimée (72, 96, 150, 200, 300 ppp ou valeur libre de 36 à 1200) et qualité JPEG (30 à
@@ -26,6 +24,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
   repousse de 30 jours.
 - Très grandes images refusées (« Memory limit exceeded ») : la limite de mémoire du
   décodeur est retirée, l'image est gardée en pleine résolution.
+
+## [0.6.0] - 2026-11-30
 
 ### Ajouté
 - Glisser-déposer d'images sur la page en cours d'édition : la page visée s'encadre
