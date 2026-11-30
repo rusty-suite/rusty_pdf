@@ -88,6 +88,7 @@ fit_width = "Larghezza piena"
 rotate_left = "Ruota a sinistra"
 rotate_right = "Ruota a destra"
 new_text = "Scrivi il testo nel pannello a destra"
+loading_image = "Caricamento dell'immagine…"
 place_image = "Fai clic su una pagina per posizionare l'immagine"
 image_failed = "Immagine illeggibile"
 

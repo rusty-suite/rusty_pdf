@@ -169,10 +169,7 @@ fn options(app: &mut App, ui: &mut egui::Ui, now: f64) {
     // Dossier.
     ui.label(Text::Label.rich(lang.t("stamp.folder")).color(tk::TEXT_SECONDARY));
     if ui_kit::path_field(ui, "stamp_folder", &mut app.stamp.folder, true) == ui_kit::PathAction::Browse {
-        let mut d = rfd::FileDialog::new();
-        if let Some(dir) = app.dialog_dir() {
-            d = d.set_directory(dir);
-        }
+        let d = app.file_dialog();
         if let Some(dir) = d.pick_folder() {
             app.remember_dir(&dir);
             app.stamp.folder = dir.display().to_string();
@@ -292,6 +289,8 @@ fn options(app: &mut App, ui: &mut egui::Ui, now: f64) {
         };
         app.stamp.scanned = None;
     }
+    // Boîte préparée avant d'emprunter l'état de l'écran (rattachée à la fenêtre).
+    let folder_dialog = app.file_dialog();
     let s = &mut app.stamp;
     match &mut s.options.output {
         Output::Suffix(suffix) => {
@@ -302,7 +301,7 @@ fn options(app: &mut App, ui: &mut egui::Ui, now: f64) {
         }
         Output::Folder(_) => {
             if ui_kit::path_field(ui, "stamp_out_folder", &mut s.output_folder, true) == ui_kit::PathAction::Browse {
-                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                if let Some(dir) = folder_dialog.pick_folder() {
                     s.output_folder = dir.display().to_string();
                 }
             }

@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Insertion d'image : la boîte de choix du fichier s'ouvre devant la fenêtre (elle pouvait apparaître derrière et donner l'impression d'un programme bloqué), et l'image est lue en arrière-plan (fichiers OneDrive téléchargés à la demande, grandes photos) sans figer la fenêtre. Toutes les boîtes de dialogue de fichiers sont désormais rattachées à la fenêtre.
+
 ## [0.1.0] - 2026-11-30
 
 ### Ajouté

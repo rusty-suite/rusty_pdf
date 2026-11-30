@@ -161,6 +161,28 @@ impl PartialEq for AfterSaveBox {
     }
 }
 
+/// Fenêtre principale, parente des boîtes de dialogue : elles s'ouvrent au premier plan,
+/// devant la fenêtre (même agrandie), au lieu de risquer d'apparaître derrière et de
+/// donner l'impression que le programme est bloqué.
+#[derive(Clone, Copy)]
+pub struct ParentWindow {
+    window: raw_window_handle::RawWindowHandle,
+    display: raw_window_handle::RawDisplayHandle,
+}
+
+impl raw_window_handle::HasWindowHandle for ParentWindow {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // La fenêtre vit aussi longtemps que le programme ; la poignée est relue à chaque image.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.window) })
+    }
+}
+
+impl raw_window_handle::HasDisplayHandle for ParentWindow {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(self.display) })
+    }
+}
+
 pub struct App {
     pub lang: Lang,
     pub work_dir: PathBuf,
@@ -199,6 +221,7 @@ pub struct App {
     working: bool,
     allow_close: bool,
     last_title: String,
+    parent: Option<ParentWindow>,
 }
 
 impl App {
@@ -253,6 +276,7 @@ impl App {
             working: false,
             allow_close: false,
             last_title: String::new(),
+            parent: None,
             work_dir,
         };
         app.stamp.options = app.settings.stamp.clone();
@@ -283,6 +307,18 @@ impl App {
         ui_kit::set_texts(ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
     }
 
+    /// Boîte de dialogue de fichiers : rattachée à la fenêtre, dans le dernier dossier utilisé.
+    pub fn file_dialog(&self) -> rfd::FileDialog {
+        let mut d = rfd::FileDialog::new();
+        if let Some(dir) = self.dialog_dir() {
+            d = d.set_directory(dir);
+        }
+        if let Some(p) = &self.parent {
+            d = d.set_parent(p);
+        }
+        d
+    }
+
     /// Dossier de départ des boîtes de dialogue.
     pub fn dialog_dir(&self) -> Option<PathBuf> {
         self.settings.last_dir.clone().filter(|d| d.is_dir())
@@ -308,10 +344,7 @@ impl App {
     /// Boîte « Ouvrir » : PDF et tout ce qui peut être converti.
     pub fn browse_open(&mut self) {
         let exts = convert::all_extensions();
-        let mut dialog = rfd::FileDialog::new().add_filter(self.lang.t("dialog.supported"), &exts).add_filter("PDF", &["pdf"]);
-        if let Some(d) = self.dialog_dir() {
-            dialog = dialog.set_directory(d);
-        }
+        let dialog = self.file_dialog().add_filter(self.lang.t("dialog.supported"), &exts).add_filter("PDF", &["pdf"]);
         if let Some(files) = dialog.pick_files() {
             if let Some(f) = files.first() {
                 self.remember_dir(f);
@@ -360,10 +393,7 @@ impl App {
 
     /// Choisir un PDF dont les pages seront insérées après `at`.
     pub fn browse_insert(&mut self, at: usize) {
-        let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
-        if let Some(d) = self.dialog_dir() {
-            dialog = dialog.set_directory(d);
-        }
+        let dialog = self.file_dialog().add_filter("PDF", &["pdf"]);
         if let Some(files) = dialog.pick_files() {
             if let Some(f) = files.first() {
                 self.remember_dir(f);
@@ -456,10 +486,7 @@ impl App {
 
     /// Boîte « Enregistrer sous » (PDF), avec un nom proposé.
     pub fn ask_save_path(&mut self, suggested: &str) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(suggested);
-        if let Some(d) = self.dialog_dir() {
-            dialog = dialog.set_directory(d);
-        }
+        let dialog = self.file_dialog().add_filter("PDF", &["pdf"]).set_file_name(suggested);
         let path = dialog.save_file()?;
         let path = if path.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) { path } else { path.with_extension("pdf") };
         self.remember_dir(&path);
@@ -789,7 +816,11 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+        if let (Ok(w), Ok(d)) = (frame.window_handle(), frame.display_handle()) {
+            self.parent = Some(ParentWindow { window: w.as_raw(), display: d.as_raw() });
+        }
         let now = ctx.input(|i| i.time);
         self.zones.begin_frame(ctx);
         self.poll_kit(ctx);
