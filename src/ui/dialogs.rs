@@ -5,8 +5,74 @@ use crate::app::{AfterSave, App, Confirm, OpenPurpose};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
+    recovery(app, ctx);
     password(app, ctx);
     confirm(app, ctx);
+}
+
+/// Copies de récupération laissées par une session interrompue.
+fn recovery(app: &mut App, ctx: &egui::Context) {
+    if app.recovery.is_empty() {
+        return;
+    }
+    let lang = app.lang.clone();
+    let entries = app.recovery.clone();
+    // Un document modifié est ouvert : le rouvrir d'abord le ferait perdre.
+    let busy = app.doc.as_ref().map(|d| d.dirty).unwrap_or(false);
+    let mut open = true;
+    let (mut restore, mut discard, mut later) = (None, None, false);
+    ui_kit::dialog(
+        ctx,
+        "recovery",
+        ui_kit::icons::ROLLBACK,
+        &lang.t("recovery.title"),
+        &mut open,
+        |ui| {
+            ui.label(Text::Body.rich(lang.t("recovery.text")).color(tk::TEXT_SECONDARY));
+            for e in &entries {
+                ui_kit::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(Text::BodyStrong.rich(&e.title).color(tk::TEXT_PRIMARY));
+                            ui.label(Text::Label.rich(lang.tf("recovery.saved_at", &[("time", &e.saved_at)])).color(tk::TEXT_SECONDARY));
+                            if let Some(p) = &e.original {
+                                ui.label(Text::Label.rich(p.display().to_string()).color(tk::TEXT_MUTED));
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui_kit::icon_button(ui, ui_kit::icons::TRASH, &lang.t("recovery.discard")).clicked() {
+                                discard = Some(e.clone());
+                            }
+                            ui.add_enabled_ui(!busy, |ui| {
+                                if ui_kit::button(ui, &lang.t("recovery.restore"), ButtonKind::Primary).clicked() {
+                                    restore = Some(e.clone());
+                                }
+                            });
+                        });
+                    });
+                });
+            }
+            if busy {
+                ui_kit::banner(ui, Tone::Warning, &lang.t("recovery.busy"), None);
+            }
+        },
+        |ui| {
+            if ui_kit::button(ui, &lang.t("recovery.later"), ButtonKind::Secondary).clicked() {
+                later = true;
+            }
+        },
+    );
+    if let Some(e) = discard {
+        crate::recovery::remove(&app.work_dir, &e.id);
+        app.recovery.retain(|x| x.id != e.id);
+    }
+    if let Some(e) = restore {
+        app.restore(e);
+    }
+    // « Plus tard » : les copies restent sur le disque et seront reproposées au prochain lancement.
+    if later || !open {
+        app.recovery.clear();
+    }
 }
 
 fn password(app: &mut App, ctx: &egui::Context) {
