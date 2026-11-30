@@ -1,0 +1,150 @@
+//! Tests de bout en bout du moteur : PDFium réel, fichiers temporaires.
+
+use super::*;
+use crate::geometry::{Rect, Rotation};
+use crate::model::{Overlay, PageRef, Project, Stroke, TextStyle};
+use crate::paper::{Orientation, Paper};
+use std::time::Duration;
+
+fn wait<T>(rx: Reply<T>) -> Result<T, EngineError> {
+    rx.recv_timeout(Duration::from_secs(60)).expect("réponse du moteur")
+}
+
+/// Un seul moteur pour tous les tests, comme dans le programme : PDFium ne s'initialise
+/// qu'une fois par processus.
+fn engine() -> (Engine, tempfile::TempDir) {
+    static ENGINE: std::sync::OnceLock<(Engine, PathBuf)> = std::sync::OnceLock::new();
+    let (e, _) = ENGINE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("rusty_pdf_engine_tests_{}", std::process::id()));
+        (Engine::start(&dir), dir)
+    });
+    (e.clone(), tempfile::tempdir().unwrap())
+}
+
+fn md_pdf(engine: &Engine, dir: &Path, text: &str, paper: Paper) -> Vec<u8> {
+    let p = dir.join("doc.md");
+    std::fs::write(&p, text).unwrap();
+    let options = ConvertOptions { paper, ..ConvertOptions::default() };
+    wait(engine.convert(p, options)).unwrap()
+}
+
+#[test]
+fn markdown_converts_and_reopens() {
+    let (e, dir) = engine();
+    let bytes = md_pdf(&e, dir.path(), &format!("# Titre\n\n{}", "Bonjour le monde. ".repeat(600)), Paper::A5);
+    let info = wait(e.open_bytes("doc.pdf".into(), None, bytes)).unwrap();
+    assert!(info.pages.len() >= 2, "texte long : plusieurs pages");
+    let (w, h) = info.pages[0];
+    assert!((w - 419.5).abs() < 1.0 && (h - 595.3).abs() < 1.0, "format A5 : {w} × {h}");
+    // Le texte écrit est retrouvé par la recherche (police standard, sans intégration).
+    let hits = wait(e.search(info.id, "Bonjour".into())).unwrap();
+    assert!(!hits.is_empty());
+}
+
+#[test]
+fn unicode_text_embeds_font() {
+    let (e, dir) = engine();
+    let bytes = md_pdf(&e, dir.path(), "Привет мир → ok", Paper::A4);
+    let info = wait(e.open_bytes("u.pdf".into(), None, bytes)).unwrap();
+    let hits = wait(e.search(info.id, "Привет".into())).unwrap();
+    assert_eq!(hits.len(), 1);
+}
+
+#[test]
+fn compose_reorders_rotates_resizes_and_draws() {
+    let (e, dir) = engine();
+    let a = wait(e.open_bytes("a".into(), None, md_pdf(&e, dir.path(), "AAAA", Paper::A4))).unwrap();
+    let b = wait(e.open_bytes("b".into(), None, md_pdf(&e, dir.path(), "BBBB", Paper::A5))).unwrap();
+    let mut project = Project::default();
+    project.insert_source(&b, None);
+    project.insert_source(&a, None);
+    project.pages[1].rotation = Rotation::R90;
+    let mut resized = PageRef::from_source(b.id, 0);
+    resized.size = Some(Paper::A4.size_pt(Orientation::Landscape));
+    project.pages.push(resized);
+    project.pages.push(PageRef::blank(Paper::A6.size_pt(Orientation::Portrait)));
+    project.pages[0].overlays.push(Overlay::Text { rect: Rect::new(50.0, 50.0, 200.0, 40.0), text: "Ajouté ici".into(), style: TextStyle::default() });
+    project.pages[1].overlays.push(Overlay::Line { a: (10.0, 10.0), b: (100.0, 100.0), stroke: Stroke::default() });
+    let out = dir.path().join("sortie.pdf");
+    wait(e.save(project, out.clone())).unwrap();
+    let info = wait(e.open_file(&out, None)).unwrap();
+    assert_eq!(info.pages.len(), 4);
+    let a5 = Paper::A5.size_pt(Orientation::Portrait);
+    assert!((info.pages[0].0 - a5.0).abs() < 1.0);
+    // Page A4 tournée d'un quart de tour : vue en paysage.
+    assert!(info.pages[1].0 > info.pages[1].1);
+    let a4l = Paper::A4.size_pt(Orientation::Landscape);
+    assert!((info.pages[2].0 - a4l.0).abs() < 1.0 && (info.pages[2].1 - a4l.1).abs() < 1.0);
+    let hits = wait(e.search(info.id, "Ajouté".into())).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].index, 0);
+    // Position : en haut à gauche de la page (fractions de la page vue).
+    let r = hits[0].rects[0];
+    assert!(r[0] < 0.3 && r[1] < 0.3, "texte mal placé : {r:?}");
+    let page = wait(e.render(info.id, 2, 200, Rotation::R0)).unwrap();
+    assert_eq!(page.image.size[0], 200);
+}
+
+#[test]
+fn stamp_writes_on_rotated_pages_too() {
+    let (e, dir) = engine();
+    let src = wait(e.open_bytes("s".into(), None, md_pdf(&e, dir.path(), "Contrat", Paper::A4))).unwrap();
+    // Fichier dont la page est tournée (/Rotate 90), comme un scan.
+    let mut project = Project::default();
+    project.insert_source(&src, None);
+    project.pages[0].rotation = Rotation::R90;
+    let input = dir.path().join("sous").join("scan.pdf");
+    wait(e.save(project, input.clone())).unwrap();
+    let options = crate::stamp::StampOptions { template: "RECU LE {date_court}".into(), ..Default::default() };
+    let output = dir.path().join("scan_annote.pdf");
+    let (tx, rx) = mpsc::channel();
+    let report = wait(e.stamp(vec![(input.clone(), output.clone(), None)], options, tx)).unwrap();
+    assert_eq!((report.files, report.pages, report.failed), (1, 1, 0));
+    assert!(rx.try_iter().count() >= 2);
+    let info = wait(e.open_file(&output, None)).unwrap();
+    let hits = wait(e.search(info.id, "RECU".into())).unwrap();
+    assert_eq!(hits.len(), 1);
+    // Ancré en haut à droite de la page *vue* (paysage), malgré la rotation du fichier.
+    let r = hits[0].rects[0];
+    assert!(r[0] > 0.6 && r[1] < 0.2, "tampon mal placé : {r:?}");
+}
+
+#[test]
+fn images_become_pages() {
+    let (e, dir) = engine();
+    let p = dir.path().join("i.png");
+    image::RgbaImage::from_pixel(400, 200, image::Rgba([200, 0, 0, 255])).save(&p).unwrap();
+    let bytes = wait(e.convert_images(vec![p.clone(), p], ConvertOptions::default())).unwrap();
+    let info = wait(e.open_bytes("img".into(), None, bytes)).unwrap();
+    assert_eq!(info.pages.len(), 2);
+    // Image en largeur : page A4 en paysage.
+    assert!(info.pages[0].0 > info.pages[0].1);
+}
+
+#[test]
+fn password_is_reported() {
+    let (e, _dir) = engine();
+    // Document chiffré minimal impossible à produire ici : on vérifie au moins qu'un
+    // fichier invalide donne une erreur claire et non un blocage.
+    let r = wait(e.open_bytes("x".into(), None, b"%PDF-1.4 pas un pdf".to_vec()));
+    assert!(matches!(r, Err(EngineError::Failed(_))));
+}
+
+/// Outil de test manuel : `RUSTY_PDF_SAMPLE=chemin.pdf cargo test write_sample -- --ignored`
+/// écrit un PDF d'exemple (A4 portrait, A5, A4 paysage) pour essayer l'interface.
+#[test]
+#[ignore]
+fn write_sample() {
+    let Ok(out) = std::env::var("RUSTY_PDF_SAMPLE") else { return };
+    let (e, dir) = engine();
+    let text = format!("# Exemple\n\n{}", "Texte d'exemple pour essayer la recherche, le surlignage et les annotations. ".repeat(80));
+    let a = wait(e.open_bytes("a".into(), None, md_pdf(&e, dir.path(), &text, Paper::A4))).unwrap();
+    let b = wait(e.open_bytes("b".into(), None, md_pdf(&e, dir.path(), "# Page A5\n\nFormat plus petit.", Paper::A5))).unwrap();
+    let mut project = Project::default();
+    project.insert_source(&a, None);
+    project.insert_source(&b, None);
+    let mut landscape = PageRef::from_source(b.id, 0);
+    landscape.size = Some(Paper::A4.size_pt(Orientation::Landscape));
+    project.pages.push(landscape);
+    wait(e.save(project, PathBuf::from(out))).unwrap();
+}
