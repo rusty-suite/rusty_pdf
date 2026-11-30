@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.4.0] - 2026-11-30
+
+### Ajouté
+- Barre d'outils de l'éditeur : boutons « Ajouter une page vierge » (même format, après la page courante) et « Retirer cette page » (Ctrl+Z l'annule).
+
 ## [0.3.0] - 2026-11-30
 
 ### Ajouté

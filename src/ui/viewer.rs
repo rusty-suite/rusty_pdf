@@ -359,6 +359,17 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
             rotate_current(app, true);
         }
         ui.separator();
+        // Pages : ajouter une page vierge après la page courante, ou la retirer.
+        if ui_kit::icon_button(ui, icons::PAGE_ADD, &l.t("viewer.page_add")).clicked() {
+            add_page_after_current(app);
+        }
+        let can_remove = app.doc.as_ref().map(|d| d.project.pages.len() > 1).unwrap_or(false);
+        ui.add_enabled_ui(can_remove, |ui| {
+            if ui_kit::icon_button(ui, icons::PAGE_REMOVE, &l.t("viewer.page_remove")).clicked() {
+                remove_current_page(app);
+            }
+        });
+        ui.separator();
         let field = ui.add(egui::TextEdit::singleline(&mut app.viewer.search).hint_text(l.t("search.hint")).desired_width(150.0));
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
             field.request_focus();
@@ -406,6 +417,31 @@ pub fn set_tool(app: &mut App, tool: Tool) {
             None => app.viewer.tool = Tool::Select,
         }
     }
+}
+
+/// Page vierge du même format que la page courante, insérée juste après elle.
+fn add_page_after_current(app: &mut App) {
+    let i = app.viewer.current;
+    let Some(doc) = app.doc.as_mut() else { return };
+    let size = doc.project.pages.get(i).map(|p| p.display_size(&app.sources)).unwrap_or((595.0, 842.0));
+    let at = (i + 1).min(doc.project.pages.len());
+    doc.edit().pages.insert(at, crate::model::PageRef::blank(size));
+    app.viewer.select(None);
+    app.viewer.scroll_to = Some(at);
+}
+
+/// Retire la page courante (un PDF garde toujours au moins une page). Ctrl+Z l'annule.
+fn remove_current_page(app: &mut App) {
+    let i = app.viewer.current;
+    let Some(doc) = app.doc.as_mut() else { return };
+    if doc.project.pages.len() <= 1 || i >= doc.project.pages.len() {
+        return;
+    }
+    doc.edit().pages.remove(i);
+    app.viewer.select(None);
+    app.viewer.editing = None;
+    app.viewer.hits.clear();
+    app.viewer.current = i.min(doc.project.pages.len() - 1);
 }
 
 fn rotate_current(app: &mut App, clockwise: bool) {

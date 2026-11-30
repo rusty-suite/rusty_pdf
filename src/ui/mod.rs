@@ -57,6 +57,8 @@ pub mod icons {
     pub const EXTRACT: &str = ph::EXPORT;
     pub const RESIZE: &str = ph::FRAME_CORNERS;
     pub const SPLIT: &str = ph::SCISSORS;
+    pub const PAGE_ADD: &str = ph::FILE_PLUS;
+    pub const PAGE_REMOVE: &str = ph::FILE_MINUS;
     pub const UP: &str = ph::CARET_UP;
     pub const DOWN: &str = ph::CARET_DOWN;
     pub const SELECT_ALL: &str = ph::CHECKS;
