@@ -1,0 +1,322 @@
+//! Moteur PDF : un fil dédié possède PDFium et tous les documents ouverts.
+//!
+//! PDFium n'est pas fait pour être appelé de plusieurs fils à la fois ; plutôt que de
+//! verrouiller, l'interface envoie des demandes (`Job`) et lit les réponses sur un canal
+//! (`Reply`) sans jamais bloquer l'affichage. Les demandes sont traitées dans l'ordre.
+
+mod compose;
+mod draw;
+mod library;
+
+pub use compose::{stamp_preview, write_atomic};
+pub use library::BUILD as PDFIUM_BUILD;
+
+use crate::convert::ConvertOptions;
+use crate::model::{Project, SourceId, SourceInfo};
+use crate::stamp::StampOptions;
+use pdfium_render::prelude::*;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+
+/// Erreur renvoyée à l'interface.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EngineError {
+    /// Le document est protégé par un mot de passe (ou le mot de passe est faux).
+    Password,
+    /// Clé de langue connue (`office_missing`, `unsupported`) ou message technique.
+    Failed(String),
+}
+
+impl EngineError {
+    fn from_pdfium(e: PdfiumError) -> EngineError {
+        match e {
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => EngineError::Password,
+            other => EngineError::Failed(other.to_string()),
+        }
+    }
+}
+
+impl From<String> for EngineError {
+    fn from(s: String) -> Self {
+        EngineError::Failed(s)
+    }
+}
+
+pub type Reply<T> = Receiver<Result<T, EngineError>>;
+
+/// Page rendue (pixels RVBA).
+pub struct Rendered {
+    pub image: egui::ColorImage,
+}
+
+/// Avancement de l'annotation récursive.
+#[derive(Clone, Debug)]
+pub enum StampEvent {
+    Progress { done: usize, total: usize, file: PathBuf },
+    Failed { file: PathBuf, error: String },
+}
+
+/// Bilan de l'annotation récursive.
+#[derive(Clone, Debug, Default)]
+pub struct StampReport {
+    pub files: usize,
+    pub pages: usize,
+    pub failed: usize,
+}
+
+enum Job {
+    OpenFile { path: PathBuf, password: Option<String>, reply: Sender<Result<SourceInfo, EngineError>> },
+    OpenBytes { name: String, path: Option<PathBuf>, bytes: Vec<u8>, reply: Sender<Result<SourceInfo, EngineError>> },
+    Close(SourceId),
+    Render { src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool, reply: Sender<Result<Rendered, EngineError>> },
+    Compose { project: Project, reply: Sender<Result<Vec<u8>, EngineError>> },
+    Save { project: Project, path: PathBuf, reply: Sender<Result<(), EngineError>> },
+    Convert { path: PathBuf, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
+    ConvertImages { paths: Vec<PathBuf>, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
+    Stamp { files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>, options: StampOptions, events: Sender<StampEvent>, reply: Sender<Result<StampReport, EngineError>> },
+    Search { src: SourceId, query: String, reply: Sender<Result<Vec<SearchHit>, EngineError>> },
+}
+
+/// Résultat de recherche : page et rectangles (en fractions de la page vue, haut-gauche).
+#[derive(Clone, Debug)]
+pub struct SearchHit {
+    pub index: u16,
+    pub rects: Vec<[f32; 4]>,
+}
+
+/// Poignée vers le moteur (clonable, utilisable depuis n'importe quel fil).
+#[derive(Clone)]
+pub struct Engine {
+    tx: Sender<Job>,
+}
+
+impl Engine {
+    /// Démarre le moteur. Si PDFium ne peut pas être chargé, chaque demande renvoie l'erreur.
+    pub fn start(data_dir: &Path) -> Engine {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let dir = data_dir.to_path_buf();
+        std::thread::Builder::new()
+            .name("rusty_pdf-engine".into())
+            .spawn(move || match library::load(&dir) {
+                Ok(pdfium) => Worker { pdfium, docs: Default::default(), next: 1 }.run(rx),
+                Err(e) => {
+                    log::error!("PDFium indisponible : {e}");
+                    fail_all(rx, e)
+                }
+            })
+            .expect("fil du moteur PDF");
+        Engine { tx }
+    }
+
+    fn send<T>(&self, make: impl FnOnce(Sender<Result<T, EngineError>>) -> Job) -> Reply<T> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.tx.send(make(tx));
+        rx
+    }
+
+    pub fn open_file(&self, path: &Path, password: Option<String>) -> Reply<SourceInfo> {
+        self.send(|reply| Job::OpenFile { path: path.to_path_buf(), password, reply })
+    }
+
+    pub fn open_bytes(&self, name: String, path: Option<PathBuf>, bytes: Vec<u8>) -> Reply<SourceInfo> {
+        self.send(|reply| Job::OpenBytes { name, path, bytes, reply })
+    }
+
+    pub fn close(&self, src: SourceId) {
+        let _ = self.tx.send(Job::Close(src));
+    }
+
+    /// Rendu d'une page à `width` pixels de large, rotation de l'utilisateur comprise.
+    pub fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation) -> Reply<Rendered> {
+        self.send(|reply| Job::Render { src, index, width, rotation, print: false, reply })
+    }
+
+    /// Rendu pour l'imprimante (qualité impression, annotations comprises). Sous Linux,
+    /// CUPS imprime le PDF directement : ce rendu ne sert qu'à Windows.
+    #[cfg(windows)]
+    pub fn render_print(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation) -> Reply<Rendered> {
+        self.send(|reply| Job::Render { src, index, width, rotation, print: true, reply })
+    }
+
+    pub fn compose(&self, project: Project) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::Compose { project, reply })
+    }
+
+    pub fn save(&self, project: Project, path: PathBuf) -> Reply<()> {
+        self.send(|reply| Job::Save { project, path, reply })
+    }
+
+    pub fn convert(&self, path: PathBuf, options: ConvertOptions) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::Convert { path, options, reply })
+    }
+
+    pub fn convert_images(&self, paths: Vec<PathBuf>, options: ConvertOptions) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::ConvertImages { paths, options, reply })
+    }
+
+    /// `files` = (original, fichier produit, copie de sécurité éventuelle).
+    pub fn stamp(&self, files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>, options: StampOptions, events: Sender<StampEvent>) -> Reply<StampReport> {
+        self.send(|reply| Job::Stamp { files, options, events, reply })
+    }
+
+    pub fn search(&self, src: SourceId, query: String) -> Reply<Vec<SearchHit>> {
+        self.send(|reply| Job::Search { src, query, reply })
+    }
+}
+
+/// PDFium absent : toutes les demandes échouent avec la même explication.
+fn fail_all(rx: Receiver<Job>, e: String) {
+    fn f<T>(e: &str) -> Result<T, EngineError> {
+        Err(EngineError::Failed(e.to_string()))
+    }
+    for job in rx {
+        match job {
+            Job::OpenFile { reply, .. } | Job::OpenBytes { reply, .. } => drop(reply.send(f(&e))),
+            Job::Render { reply, .. } => drop(reply.send(f(&e))),
+            Job::Compose { reply, .. } | Job::Convert { reply, .. } | Job::ConvertImages { reply, .. } => drop(reply.send(f(&e))),
+            Job::Save { reply, .. } => drop(reply.send(f(&e))),
+            Job::Stamp { reply, .. } => drop(reply.send(f(&e))),
+            Job::Search { reply, .. } => drop(reply.send(f(&e))),
+            Job::Close(_) => {}
+        }
+    }
+}
+
+struct Worker {
+    pdfium: &'static Pdfium,
+    docs: compose::Docs,
+    next: SourceId,
+}
+
+impl Worker {
+    fn run(mut self, rx: Receiver<Job>) {
+        for job in rx {
+            self.handle(job);
+        }
+    }
+
+    fn register(&mut self, doc: PdfDocument<'static>, name: String, path: Option<PathBuf>) -> SourceInfo {
+        let id = self.next;
+        self.next += 1;
+        let pages = doc.pages().iter().map(|p| (p.width().value, p.height().value)).collect();
+        self.docs.insert(id, doc);
+        SourceInfo { id, name, path, pages }
+    }
+
+    fn open(&mut self, bytes: Vec<u8>, password: Option<&str>, name: String, path: Option<PathBuf>) -> Result<SourceInfo, EngineError> {
+        // Chargé depuis la mémoire : le fichier n'est jamais verrouillé et peut être réenregistré.
+        let doc = self.pdfium.load_pdf_from_byte_vec(bytes, password).map_err(EngineError::from_pdfium)?;
+        Ok(self.register(doc, name, path))
+    }
+
+    fn handle(&mut self, job: Job) {
+        match job {
+            Job::OpenFile { path, password, reply } => {
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let r = std::fs::read(&path).map_err(|e| EngineError::Failed(e.to_string())).and_then(|b| self.open(b, password.as_deref(), name, Some(path.clone())));
+                let _ = reply.send(r);
+            }
+            Job::OpenBytes { name, path, bytes, reply } => {
+                let r = self.open(bytes, None, name, path);
+                let _ = reply.send(r);
+            }
+            Job::Close(id) => {
+                self.docs.remove(&id);
+            }
+            Job::Render { src, index, width, rotation, print, reply } => {
+                let _ = reply.send(self.render(src, index, width, rotation, print));
+            }
+            Job::Compose { project, reply } => {
+                let r = compose::compose(self.pdfium, &self.docs, &project).and_then(|d| d.save_to_bytes().map_err(|e| e.to_string()));
+                let _ = reply.send(r.map_err(EngineError::Failed));
+            }
+            Job::Save { project, path, reply } => {
+                let r = compose::compose(self.pdfium, &self.docs, &project)
+                    .and_then(|d| d.save_to_bytes().map_err(|e| e.to_string()))
+                    .and_then(|data| compose::write_atomic(&path, &data));
+                let _ = reply.send(r.map_err(EngineError::Failed));
+            }
+            Job::Convert { path, options, reply } => {
+                let _ = reply.send(compose::convert_file(self.pdfium, &path, &options).map_err(EngineError::Failed));
+            }
+            Job::ConvertImages { paths, options, reply } => {
+                let r = compose::write_images(self.pdfium, &paths, &options).and_then(|d| d.save_to_bytes().map_err(|e| e.to_string()));
+                let _ = reply.send(r.map_err(EngineError::Failed));
+            }
+            Job::Stamp { files, options, events, reply } => {
+                let now = chrono::Local::now();
+                let total = files.len();
+                let mut report = StampReport::default();
+                for (i, (input, output, backup)) in files.into_iter().enumerate() {
+                    let _ = events.send(StampEvent::Progress { done: i, total, file: input.clone() });
+                    // Copie de sécurité d'abord : l'original n'est jamais perdu.
+                    let saved = match &backup {
+                        Some(b) => std::fs::copy(&input, b).map(|_| ()).map_err(|e| e.to_string()),
+                        None => Ok(()),
+                    };
+                    match saved.and_then(|_| compose::stamp_file(self.pdfium, &input, &output, &options, now)) {
+                        Ok(pages) => {
+                            report.files += 1;
+                            report.pages += pages;
+                        }
+                        Err(error) => {
+                            report.failed += 1;
+                            let _ = events.send(StampEvent::Failed { file: input, error });
+                        }
+                    }
+                }
+                let _ = events.send(StampEvent::Progress { done: total, total, file: PathBuf::new() });
+                let _ = reply.send(Ok(report));
+            }
+            Job::Search { src, query, reply } => {
+                let _ = reply.send(self.search(src, &query));
+            }
+        }
+    }
+
+    fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool) -> Result<Rendered, EngineError> {
+        let doc = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into()))?;
+        let page = doc.pages().get(index as i32).map_err(EngineError::from_pdfium)?;
+        let config = PdfRenderConfig::new()
+            .set_target_width(width.clamp(16, 8000) as i32)
+            .rotate(draw::pdfium_rotation(rotation), true)
+            .render_form_data(true)
+            .render_annotations(true)
+            .use_print_quality(print);
+        let bitmap = page.render_with_config(&config).map_err(EngineError::from_pdfium)?;
+        let rgba = bitmap.as_image().map_err(EngineError::from_pdfium)?.to_rgba8();
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        Ok(Rendered { image: egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()) })
+    }
+
+    fn search(&self, src: SourceId, query: &str) -> Result<Vec<SearchHit>, EngineError> {
+        let doc = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into()))?;
+        let mut hits = vec![];
+        for (i, page) in doc.pages().iter().enumerate() {
+            let (w, h) = (page.width().value, page.height().value);
+            let rot = page.rotation().map(draw::rotation_of).unwrap_or_default();
+            let b = draw::visible_box(&page);
+            let text = page.text().map_err(EngineError::from_pdfium)?;
+            let search = text.search(query, &PdfSearchOptions::new()).map_err(EngineError::from_pdfium)?;
+            let mut rects = vec![];
+            for segments in search.iter(PdfSearchDirection::SearchForward) {
+                for seg in segments.iter() {
+                    let r = seg.bounds();
+                    // Espace utilisateur → page vue (haut-gauche), en fractions.
+                    let m = crate::geometry::Matrix::translate(-b.0, -b.1).then(crate::geometry::Matrix::rotate_box(rot, b.2, b.3));
+                    let (x0, y0) = m.apply(r.left().value, r.bottom().value);
+                    let (x1, y1) = m.apply(r.right().value, r.top().value);
+                    let (l, r_, bt, t) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+                    rects.push([l / w, (h - t) / h, (r_ - l) / w, (t - bt) / h]);
+                }
+            }
+            if !rects.is_empty() {
+                hits.push(SearchHit { index: i as u16, rects });
+            }
+        }
+        Ok(hits)
+    }
+}
+
+#[cfg(test)]
+mod tests;
