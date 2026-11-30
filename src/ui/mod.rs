@@ -156,6 +156,19 @@ pub fn handle_drop(app: &mut App, files: Vec<PathBuf>) {
         Section::Convert => app.convert.add_files(files),
         Section::Stamp => app.stamp.drop_paths(files),
         Section::Document | Section::Pages => {
+            // Images déposées sur un document ouvert : posées sur la page visée.
+            let (images, files): (Vec<PathBuf>, Vec<PathBuf>) = if app.doc.is_some() && app.section == Section::Document {
+                files.into_iter().partition(|p| viewer::is_image(p))
+            } else {
+                (vec![], files)
+            };
+            if !images.is_empty() {
+                let pointer = app.pointer_at_drop;
+                viewer::load_batch(app, images, pointer);
+            }
+            if files.is_empty() {
+                return;
+            }
             if app.doc.is_some() && files.iter().any(|p| crate::convert::kind_of(p) == crate::convert::InputKind::Pdf) {
                 app.confirm = Some(Confirm::Dropped(files));
             } else {

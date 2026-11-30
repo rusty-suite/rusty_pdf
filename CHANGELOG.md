@@ -8,6 +8,22 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.6.0] - 2026-11-30
+
+### Ajouté
+- Glisser-déposer d'images sur la page en cours d'édition : la page visée s'encadre
+  pendant le survol, l'image est posée au point de dépôt puis sélectionnée (déplacer,
+  redimensionner). Plusieurs images à la fois, en cascade, une seule étape d'annulation.
+- Outil Image : sélection de plusieurs images en une fois.
+- Qualité de chaque image dans le PDF (panneau des propriétés) : originale (par défaut,
+  image gardée intacte) ou compressée (200 ppp à la taille imprimée, JPEG 85 % ; une image
+  transparente reste sans perte). Résolution effective affichée, avertissement si elle est
+  faible.
+
+### Modifié
+- Une image est posée à sa taille naturelle, réduite seulement si elle dépasse la page
+  (et non plus à la moitié de la page au maximum).
+
 ## [0.5.0] - 2026-11-30
 
 ### Ajouté

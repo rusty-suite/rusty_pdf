@@ -80,6 +80,7 @@ ink = "Freehand"
 ink_help = "Draw freehand: signature, handwritten note, circle around a passage."
 
 [viewer]
+drop_image = "Drop to insert the image here"
 page_add = "Add a blank page after this one"
 page_remove = "Remove this page (Ctrl+Z to undo)"
 undo = "Undo (Ctrl+Z)"
@@ -101,6 +102,11 @@ next = "Next result"
 none = "Not found"
 
 [props]
+image_quality = "Quality in the PDF"
+image_quality_help = "Original: the image is kept exactly as it is (best quality). Compressed: reduced to 200 dpi at its printed size and saved as JPEG 85 %, for a lighter file (transparent images stay lossless)."
+image_original = "Original"
+image_compressed = "Compressed"
+image_low_dpi = "Low resolution at this size: the image may look blurry when printed."
 underline = "Underline"
 list_bullets = "Bulleted list"
 list_numbers = "Numbered list"
