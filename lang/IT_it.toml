@@ -80,6 +80,7 @@ ink = "Mano libera"
 ink_help = "Disegna a mano libera: firma, nota scritta a mano, cerchio attorno a un passaggio."
 
 [viewer]
+drop_image = "Rilascia per inserire l'immagine qui"
 page_add = "Aggiungi una pagina vuota dopo questa"
 page_remove = "Rimuovi questa pagina (Ctrl+Z per annullare)"
 undo = "Annulla (Ctrl+Z)"
@@ -101,6 +102,11 @@ next = "Risultato successivo"
 none = "Non trovato"
 
 [props]
+image_quality = "Qualità nel PDF"
+image_quality_help = "Originale: l'immagine resta com'è (qualità migliore). Compressa: ridotta a 200 ppp alla dimensione di stampa e salvata in JPEG 85 %, per un file più leggero (un'immagine trasparente resta senza perdita)."
+image_original = "Originale"
+image_compressed = "Compressa"
+image_low_dpi = "Risoluzione bassa a questa dimensione: l'immagine può apparire sfocata in stampa."
 underline = "Sottolineato"
 list_bullets = "Elenco puntato"
 list_numbers = "Elenco numerato"

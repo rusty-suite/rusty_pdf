@@ -147,9 +147,13 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
-    pub fn image(&mut self, rect: Rect, image: &ImageData) -> Result<(), PdfiumError> {
-        // Un JPEG est gardé compressé tel quel (photos légères) ; le reste est réencodé par PDFium.
-        let mut obj = if image.is_jpeg {
+    pub fn image(&mut self, rect: Rect, image: &ImageData, compress: bool) -> Result<(), PdfiumError> {
+        // Compressée sur demande : réduite et réencodée en JPEG (voir `ImageData::compressed_jpeg`).
+        // Sinon l'original : un JPEG est gardé tel quel, le reste est écrit sans perte.
+        let jpeg = if compress { image.compressed_jpeg(rect.w, rect.h) } else { None };
+        let mut obj = if let Some(bytes) = jpeg {
+            PdfPageImageObject::new_from_jpeg_reader(self.doc, std::io::Cursor::new(bytes))?
+        } else if image.is_jpeg {
             PdfPageImageObject::new_from_jpeg_reader(self.doc, std::io::Cursor::new(image.encoded.clone()))?
         } else {
             PdfPageImageObject::new(self.doc, &image::DynamicImage::ImageRgba8(image.rgba.clone()))?
@@ -191,7 +195,7 @@ impl<'a> Canvas<'a> {
     pub fn overlay(&mut self, o: &Overlay) -> Result<(), PdfiumError> {
         match o {
             Overlay::Text { rect, text } => self.rich_text(*rect, text),
-            Overlay::Image { rect, image, .. } => self.image(*rect, image),
+            Overlay::Image { rect, image, compress, .. } => self.image(*rect, image, *compress),
             Overlay::Shape { rect, kind, stroke, fill } => self.shape(*rect, *kind, *stroke, *fill, false),
             Overlay::Line { a, b, stroke } => self.polyline(&[*a, *b], *stroke),
             Overlay::Highlight { rect, color } => self.shape(*rect, ShapeKind::Rectangle, None, Some(*color), true),
@@ -205,7 +209,7 @@ impl<'a> Canvas<'a> {
             Item::Text { x, baseline, text, font, size, color } => self.text(*x, *baseline, text, *font, *size, *color),
             Item::Line { from, to, width, color } => self.polyline(&[*from, *to], Stroke { color: *color, width: *width }),
             Item::Fill { rect, color } => self.shape(*rect, ShapeKind::Rectangle, None, Some(*color), false),
-            Item::Image { rect, image } => self.image(*rect, image),
+            Item::Image { rect, image } => self.image(*rect, image, false),
         }
     }
 

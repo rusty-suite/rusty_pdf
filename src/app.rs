@@ -251,6 +251,8 @@ pub struct App {
     /// Rusty PDF est-il le lecteur PDF par défaut ? Lu à l'ouverture des paramètres
     /// (None = à relire), pas à chaque image.
     pub explorer_default: Option<bool>,
+    /// Position du pointeur au dépôt de fichiers (page et point d'insertion des images).
+    pub pointer_at_drop: Option<egui::Pos2>,
     pub show_update: bool,
     pub online: Option<bool>,
     net_rx: Option<Receiver<bool>>,
@@ -323,6 +325,7 @@ impl App {
             show_settings: false,
             show_default_prompt: false,
             explorer_default: None,
+            pointer_at_drop: None,
             show_update: false,
             online: None,
             net_rx: Some(rusty_core::net::check_in_background(user_agent())),
@@ -1047,6 +1050,7 @@ impl eframe::App for App {
         // Fichiers déposés sur la fenêtre (hors zones de dépôt propres aux écrans).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() {
+            self.pointer_at_drop = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
             ui::handle_drop(self, dropped);
         }
 
