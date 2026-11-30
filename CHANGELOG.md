@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.3.0] - 2026-11-30
+
 ### Ajouté
 - Saisie directe du texte sur la page, comme dans un traitement de texte : clic avec l'outil Texte, curseur, sélection à la souris ou au clavier (Maj+flèches, double-clic sur un mot, Ctrl+A), copier / couper / coller, retours à la ligne automatiques à la marge, paragraphes (Entrée), annuler / rétablir pendant la saisie.
 - Barre de style flottante au-dessus de la zone en cours de saisie (et dans le panneau des propriétés) : police, taille, gras, italique, souligné, couleur, alignement, listes à puces et numérotées ; le style s'applique à la sélection, mot par mot (Ctrl+B / Ctrl+I / Ctrl+U).
