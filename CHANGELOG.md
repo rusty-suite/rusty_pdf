@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.9.0] - 2026-12-01
+
 ### Ajouté
 - Onglets de documents, comme dans un navigateur : chaque PDF ouvert (boîte « Ouvrir »,
   explorateur, glisser-déposer, fusion, conversion, document vierge) s'ouvre dans un nouvel
