@@ -102,6 +102,8 @@ next = "Risultato successivo"
 none = "Non trovato"
 
 [props]
+apply_format_help = "La pagina visualizzata prende questo formato; il suo contenuto viene ridotto o ingrandito e centrato."
+apply_format_all = "Applica a tutte le pagine"
 image_dpi = "Risoluzione"
 image_dpi_help = "Alla dimensione di stampa dell'immagine: 72–96 ppp per lo schermo, 150 ppp per la stampa corrente, 300 ppp per una stampa di qualità. Un'immagine non viene mai ingrandita."
 image_dpi_value = "{dpi} ppp"

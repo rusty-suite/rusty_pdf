@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Éditeur, panneau de la page : format de papier de la page affichée (format, orientation,
+  ajustement du contenu), « Appliquer à toutes les pages » et « Taille d'origine ». Réglages
+  partagés avec la section Pages.
+
 ## [0.7.0] - 2026-11-30
 
 ### Corrigé
