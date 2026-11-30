@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.5.0] - 2026-11-30
+
 ### Ajouté
 - Lecteur PDF par défaut : proposé au démarrage (Oui / Plus tard / Ne plus demander) et
   dans les paramètres ; sous Windows, la page « Applications par défaut » s'ouvre sur
