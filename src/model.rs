@@ -1,0 +1,453 @@
+//! Modèle d'un document en cours de travail.
+//!
+//! Un `Project` ne contient pas de PDF : c'est une liste de pages qui *référencent* des
+//! pages de documents sources (ouverts par le moteur), des pages vierges, et qui portent
+//! les réglages de l'utilisateur (rotation, format cible) et les éléments ajoutés.
+//! Rien n'est écrit tant que l'on n'enregistre pas ; l'annulation est une simple copie
+//! de cette liste (les images sont partagées, la copie reste légère).
+//!
+//! Le même modèle sert à l'éditeur, à l'organisation des pages et à la fusion.
+
+use crate::fonts::{self, FontKey};
+use crate::geometry::{Fit, Rect, Rotation};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// Identifiant d'un document source chargé dans le moteur.
+pub type SourceId = u32;
+
+/// Couleur RVBA (0-255).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Color(pub [u8; 4]);
+
+impl Color {
+    pub const BLACK: Color = Color([0, 0, 0, 255]);
+    pub const WHITE: Color = Color([255, 255, 255, 255]);
+    pub const RED: Color = Color([220, 38, 38, 255]);
+    pub const HIGHLIGHT: Color = Color([250, 204, 21, 110]);
+
+    pub fn to_egui(self) -> egui::Color32 {
+        let [r, g, b, a] = self.0;
+        egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+    }
+
+    pub fn from_egui(c: egui::Color32) -> Color {
+        Color(c.to_srgba_unmultiplied())
+    }
+}
+
+/// Informations d'un document source (le document lui-même vit dans le moteur).
+#[derive(Clone, Debug)]
+pub struct SourceInfo {
+    pub id: SourceId,
+    pub name: String,
+    pub path: Option<PathBuf>,
+    /// Pages : taille vue (après la rotation propre au fichier), en points.
+    pub pages: Vec<(f32, f32)>,
+}
+
+/// Origine d'une page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PageSource {
+    Pdf { src: SourceId, index: u16 },
+    /// Page vierge : sa taille est celle de `PageRef::size`.
+    Blank,
+}
+
+/// Style d'un texte ajouté.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    pub font: FontKey,
+    pub size: f32,
+    pub color: Color,
+    pub align: Align,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle { font: FontKey::REGULAR, size: 12.0, color: Color::BLACK, align: Align::Left }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stroke {
+    pub color: Color,
+    pub width: f32,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Stroke { color: Color::RED, width: 2.0 }
+    }
+}
+
+/// Image insérée : fichier d'origine (gardé tel quel, un JPEG reste un JPEG dans le PDF)
+/// et pixels décodés pour l'aperçu.
+#[derive(Debug)]
+pub struct ImageData {
+    pub encoded: Vec<u8>,
+    pub is_jpeg: bool,
+    pub rgba: image::RgbaImage,
+    /// Identifiant unique : clé de la texture d'aperçu.
+    pub uid: u64,
+}
+
+impl ImageData {
+    pub fn from_bytes(encoded: Vec<u8>) -> Result<ImageData, String> {
+        let format = image::guess_format(&encoded).map_err(|e| e.to_string())?;
+        let rgba = image::load_from_memory_with_format(&encoded, format).map_err(|e| e.to_string())?.to_rgba8();
+        Ok(ImageData { is_jpeg: format == image::ImageFormat::Jpeg, encoded, rgba, uid: next_uid() })
+    }
+
+    pub fn aspect(&self) -> f32 {
+        self.rgba.height().max(1) as f32 / self.rgba.width().max(1) as f32
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    Rectangle,
+    Ellipse,
+}
+
+/// Élément ajouté sur une page, dans l'espace affiché (points, origine en haut à gauche).
+#[derive(Clone, Debug)]
+pub enum Overlay {
+    Text { rect: Rect, text: String, style: TextStyle },
+    Image { rect: Rect, image: Arc<ImageData> },
+    Shape { rect: Rect, kind: ShapeKind, stroke: Option<Stroke>, fill: Option<Color> },
+    Line { a: (f32, f32), b: (f32, f32), stroke: Stroke },
+    /// Surlignage : couleur translucide, mélangée au contenu (mode « produit »).
+    Highlight { rect: Rect, color: Color },
+    /// Masquage blanc (corriger un texte : masquer puis écrire par-dessus).
+    Whiteout { rect: Rect },
+    /// Tracé à main levée (signature, annotation manuscrite).
+    Ink { points: Vec<(f32, f32)>, stroke: Stroke },
+}
+
+impl Overlay {
+    /// Rectangle englobant.
+    pub fn bounds(&self) -> Rect {
+        match self {
+            Overlay::Text { rect, .. } | Overlay::Image { rect, .. } | Overlay::Shape { rect, .. } | Overlay::Highlight { rect, .. } | Overlay::Whiteout { rect } => *rect,
+            Overlay::Line { a, b, .. } => Rect::from_corners(*a, *b),
+            Overlay::Ink { points, .. } => points_bounds(points),
+        }
+    }
+
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        match self {
+            Overlay::Text { rect, .. } | Overlay::Image { rect, .. } | Overlay::Shape { rect, .. } | Overlay::Highlight { rect, .. } | Overlay::Whiteout { rect } => {
+                *rect = rect.translated(dx, dy)
+            }
+            Overlay::Line { a, b, .. } => {
+                *a = (a.0 + dx, a.1 + dy);
+                *b = (b.0 + dx, b.1 + dy);
+            }
+            Overlay::Ink { points, .. } => points.iter_mut().for_each(|p| *p = (p.0 + dx, p.1 + dy)),
+        }
+    }
+
+    /// Redimensionne vers un nouveau rectangle englobant (les points suivent).
+    pub fn set_bounds(&mut self, to: Rect) {
+        let from = self.bounds();
+        let map = |p: (f32, f32)| {
+            let sx = if from.w > 0.0 { (p.0 - from.x) / from.w } else { 0.0 };
+            let sy = if from.h > 0.0 { (p.1 - from.y) / from.h } else { 0.0 };
+            (to.x + sx * to.w, to.y + sy * to.h)
+        };
+        match self {
+            Overlay::Text { rect, .. } | Overlay::Image { rect, .. } | Overlay::Shape { rect, .. } | Overlay::Highlight { rect, .. } | Overlay::Whiteout { rect } => *rect = to,
+            Overlay::Line { a, b, .. } => {
+                *a = map(*a);
+                *b = map(*b);
+            }
+            Overlay::Ink { points, .. } => points.iter_mut().for_each(|p| *p = map(*p)),
+        }
+    }
+
+    /// Clé de langue du type d'élément.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Overlay::Text { .. } => "tool.text",
+            Overlay::Image { .. } => "tool.image",
+            Overlay::Shape { kind: ShapeKind::Rectangle, .. } => "tool.rectangle",
+            Overlay::Shape { kind: ShapeKind::Ellipse, .. } => "tool.ellipse",
+            Overlay::Line { .. } => "tool.line",
+            Overlay::Highlight { .. } => "tool.highlight",
+            Overlay::Whiteout { .. } => "tool.whiteout",
+            Overlay::Ink { .. } => "tool.ink",
+        }
+    }
+}
+
+pub fn points_bounds(points: &[(f32, f32)]) -> Rect {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if points.is_empty() {
+        Rect::default()
+    } else {
+        Rect::from_corners((x0, y0), (x1, y1))
+    }
+}
+
+/// Une ligne d'un bloc de texte : texte, décalage horizontal, ligne de base (depuis le haut du bloc).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    pub x: f32,
+    pub baseline: f32,
+}
+
+/// Mise en page d'un bloc de texte dans sa largeur : partagée par l'aperçu et le PDF.
+pub fn layout_text_box(text: &str, style: &TextStyle, width: f32) -> Vec<TextLine> {
+    let lh = fonts::line_height(style.size);
+    let ascent = fonts::ascent(style.font, style.size);
+    fonts::wrap(style.font, style.size, text, width.max(style.size))
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let w = fonts::text_width(style.font, style.size, &line);
+            let x = match style.align {
+                Align::Left => 0.0,
+                Align::Center => (width - w) / 2.0,
+                Align::Right => width - w,
+            };
+            TextLine { text: line, x: x.max(0.0), baseline: ascent + i as f32 * lh }
+        })
+        .collect()
+}
+
+/// Hauteur nécessaire pour un bloc de texte.
+pub fn text_box_height(text: &str, style: &TextStyle, width: f32) -> f32 {
+    let n = fonts::wrap(style.font, style.size, text, width.max(style.size)).len().max(1);
+    fonts::line_height(style.size) * (n as f32 - 1.0) + fonts::ascent(style.font, style.size) + fonts::descent(style.font, style.size)
+}
+
+fn next_uid() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Une page du document en cours.
+#[derive(Clone, Debug)]
+pub struct PageRef {
+    /// Identifiant stable (glisser-déposer, sélection, cache des miniatures).
+    pub uid: u64,
+    pub source: PageSource,
+    /// Rotation ajoutée par l'utilisateur (s'ajoute à celle du fichier).
+    pub rotation: Rotation,
+    /// Format imposé (points) ; `None` = taille d'origine.
+    pub size: Option<(f32, f32)>,
+    pub fit: Fit,
+    pub overlays: Vec<Overlay>,
+}
+
+impl PageRef {
+    pub fn from_source(src: SourceId, index: u16) -> PageRef {
+        PageRef { uid: next_uid(), source: PageSource::Pdf { src, index }, rotation: Rotation::R0, size: None, fit: Fit::Contain, overlays: vec![] }
+    }
+
+    pub fn blank(size: (f32, f32)) -> PageRef {
+        PageRef { uid: next_uid(), source: PageSource::Blank, rotation: Rotation::R0, size: Some(size), fit: Fit::Contain, overlays: vec![] }
+    }
+
+    /// Copie indépendante (nouvel identifiant), pour « dupliquer ».
+    pub fn duplicate(&self) -> PageRef {
+        PageRef { uid: next_uid(), ..self.clone() }
+    }
+
+    /// Taille vue de la page source avec la rotation de l'utilisateur, sans format imposé.
+    pub fn natural_size(&self, sources: &[SourceInfo]) -> (f32, f32) {
+        match self.source {
+            PageSource::Pdf { src, index } => {
+                let base = sources.iter().find(|s| s.id == src).and_then(|s| s.pages.get(index as usize)).copied().unwrap_or((595.0, 842.0));
+                self.rotation.apply_size(base.0, base.1)
+            }
+            PageSource::Blank => self.size.unwrap_or((595.0, 842.0)),
+        }
+    }
+
+    /// Taille finale de la page, en points.
+    pub fn display_size(&self, sources: &[SourceInfo]) -> (f32, f32) {
+        match (self.source, self.size) {
+            (PageSource::Pdf { .. }, Some(s)) => s,
+            _ => self.natural_size(sources),
+        }
+    }
+}
+
+/// Document en cours.
+#[derive(Clone, Debug, Default)]
+pub struct Project {
+    pub pages: Vec<PageRef>,
+    /// Fichier d'enregistrement (`None` = nouveau document).
+    pub path: Option<PathBuf>,
+}
+
+impl Project {
+    /// Ajoute toutes les pages d'une source à la fin (ou à `at`).
+    pub fn insert_source(&mut self, info: &SourceInfo, at: Option<usize>) {
+        let pages: Vec<PageRef> = (0..info.pages.len()).map(|i| PageRef::from_source(info.id, i as u16)).collect();
+        let at = at.unwrap_or(self.pages.len()).min(self.pages.len());
+        self.pages.splice(at..at, pages);
+    }
+
+    /// Déplace les pages `uids` (dans leur ordre actuel) pour qu'elles commencent à `to`
+    /// (index dans la liste *avant* le déplacement).
+    pub fn move_pages(&mut self, uids: &[u64], to: usize) {
+        let to = to.min(self.pages.len());
+        let before = self.pages.iter().take(to).filter(|p| uids.contains(&p.uid)).count();
+        let (moved, rest): (Vec<PageRef>, Vec<PageRef>) = std::mem::take(&mut self.pages).into_iter().partition(|p| uids.contains(&p.uid));
+        let mut rest = rest;
+        let at = (to - before).min(rest.len());
+        rest.splice(at..at, moved);
+        self.pages = rest;
+    }
+
+    pub fn remove_pages(&mut self, uids: &[u64]) {
+        self.pages.retain(|p| !uids.contains(&p.uid));
+    }
+
+    /// Sources encore utilisées par au moins une page.
+    pub fn used_sources(&self) -> Vec<SourceId> {
+        let mut v: Vec<SourceId> = self.pages.iter().filter_map(|p| if let PageSource::Pdf { src, .. } = p.source { Some(src) } else { None }).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// Historique d'annulation : copies du projet avant chaque modification.
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+}
+
+/// Nombre de modifications que l'on peut annuler.
+const HISTORY_LIMIT: usize = 100;
+
+impl History {
+    /// À appeler *avant* de modifier `current`.
+    pub fn record(&mut self, current: &Project) {
+        self.undo.push(current.clone());
+        if self.undo.len() > HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    pub fn undo(&mut self, current: &mut Project) -> bool {
+        match self.undo.pop() {
+            Some(prev) => {
+                self.redo.push(std::mem::replace(current, prev));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn redo(&mut self, current: &mut Project) -> bool {
+        match self.redo.pop() {
+            Some(next) => {
+                self.undo.push(std::mem::replace(current, next));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(n: u16) -> Project {
+        Project { pages: (0..n).map(|i| PageRef::from_source(1, i)).collect(), path: None }
+    }
+
+    fn order(p: &Project) -> Vec<u16> {
+        p.pages.iter().map(|p| if let PageSource::Pdf { index, .. } = p.source { index } else { 99 }).collect()
+    }
+
+    #[test]
+    fn move_pages_forward_and_back() {
+        let mut p = project(5);
+        let uids = [p.pages[0].uid, p.pages[1].uid];
+        p.move_pages(&uids, 4);
+        assert_eq!(order(&p), vec![2, 3, 0, 1, 4]);
+        let uid = p.pages[4].uid;
+        p.move_pages(&[uid], 0);
+        assert_eq!(order(&p), vec![4, 2, 3, 0, 1]);
+        let uid = p.pages[0].uid;
+        p.move_pages(&[uid], 99);
+        assert_eq!(order(&p), vec![2, 3, 0, 1, 4]);
+    }
+
+    #[test]
+    fn history_undo_redo() {
+        let mut p = project(3);
+        let mut h = History::default();
+        h.record(&p);
+        let uid = p.pages[0].uid;
+        p.remove_pages(&[uid]);
+        assert_eq!(p.pages.len(), 2);
+        assert!(h.undo(&mut p));
+        assert_eq!(p.pages.len(), 3);
+        assert!(h.redo(&mut p));
+        assert_eq!(p.pages.len(), 2);
+        assert!(!h.redo(&mut p));
+    }
+
+    #[test]
+    fn sizes_follow_rotation_and_format() {
+        let src = SourceInfo { id: 1, name: "a".into(), path: None, pages: vec![(595.0, 842.0)] };
+        let mut page = PageRef::from_source(1, 0);
+        page.rotation = Rotation::R90;
+        assert_eq!(page.display_size(std::slice::from_ref(&src)), (842.0, 595.0));
+        page.size = Some((300.0, 300.0));
+        assert_eq!(page.display_size(&[src]), (300.0, 300.0));
+    }
+
+    #[test]
+    fn overlay_resize_moves_points() {
+        let mut o = Overlay::Line { a: (0.0, 0.0), b: (10.0, 10.0), stroke: Stroke::default() };
+        o.set_bounds(Rect::new(10.0, 10.0, 20.0, 20.0));
+        assert_eq!(o.bounds(), Rect::new(10.0, 10.0, 20.0, 20.0));
+        o.translate(5.0, 0.0);
+        assert_eq!(o.bounds().x, 15.0);
+    }
+
+    #[test]
+    fn text_box_alignment() {
+        let style = TextStyle { align: Align::Right, ..TextStyle::default() };
+        let lines = layout_text_box("abc", &style, 200.0);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].x > 150.0);
+        assert!(text_box_height("a\nb", &style, 200.0) > text_box_height("a", &style, 200.0));
+    }
+}

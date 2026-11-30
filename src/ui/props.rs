@@ -1,0 +1,316 @@
+//! Panneau des propriétés de l'éditeur : élément sélectionné, réglages des prochains
+//! éléments (outil actif), ou page courante.
+
+use super::viewer::Tool;
+use super::{color_button, family_select, icons, pages_label, toggle_icon};
+use crate::app::App;
+use crate::lang::Lang;
+use crate::model::{self, Align, Color, Overlay, PageRef, Stroke, TextStyle};
+use crate::paper::{mm_to_pt, pt_to_mm, Paper};
+use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if let Some(sel) = app.viewer.selected {
+        if selected(app, ui, sel) {
+            return;
+        }
+        app.viewer.select(None);
+    }
+    if app.viewer.tool != Tool::Select {
+        return defaults(app, ui);
+    }
+    page_panel(app, ui);
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(Text::Heading.rich(text).color(tk::TEXT_PRIMARY));
+}
+
+fn label(ui: &mut egui::Ui, text: &str) {
+    ui.label(Text::Label.rich(text).color(tk::TEXT_SECONDARY));
+}
+
+/// Réglages d'un style de texte. Renvoie `true` si modifié.
+fn text_style(ui: &mut egui::Ui, lang: &Lang, id: &str, style: &mut TextStyle) -> bool {
+    let mut changed = false;
+    label(ui, &lang.t("props.font"));
+    changed |= family_select(ui, &format!("{id}_family"), lang, &mut style.font.family);
+    ui.horizontal(|ui| {
+        changed |= ui.add(egui::DragValue::new(&mut style.size).range(4.0..=144.0).speed(0.2).suffix(" pt")).changed();
+        if toggle_icon(ui, style.font.bold, icons::BOLD, &lang.t("props.bold")).clicked() {
+            style.font.bold = !style.font.bold;
+            changed = true;
+        }
+        if toggle_icon(ui, style.font.italic, icons::ITALIC, &lang.t("props.italic")).clicked() {
+            style.font.italic = !style.font.italic;
+            changed = true;
+        }
+        changed |= color_button(ui, &mut style.color, false);
+    });
+    ui.horizontal(|ui| {
+        for (a, icon, key) in [(Align::Left, icons::ALIGN_LEFT, "props.align_left"), (Align::Center, icons::ALIGN_CENTER, "props.align_center"), (Align::Right, icons::ALIGN_RIGHT, "props.align_right")] {
+            if toggle_icon(ui, style.align == a, icon, &lang.t(key)).clicked() {
+                style.align = a;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+fn stroke_row(ui: &mut egui::Ui, lang: &Lang, stroke: &mut Stroke) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        label(ui, &lang.t("props.stroke"));
+        changed |= color_button(ui, &mut stroke.color, false);
+        changed |= ui.add(egui::DragValue::new(&mut stroke.width).range(0.25..=40.0).speed(0.1).suffix(" pt")).changed();
+    });
+    changed
+}
+
+/// Couleur facultative (case + pastille).
+fn optional_color(ui: &mut egui::Ui, text: &str, value: &mut Option<Color>, default: Color) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let mut on = value.is_some();
+        if ui.checkbox(&mut on, Text::Label.rich(text)).changed() {
+            *value = if on { Some(default) } else { None };
+            changed = true;
+        }
+        if let Some(c) = value.as_mut() {
+            changed |= color_button(ui, c, true);
+        }
+    });
+    changed
+}
+
+/// Élément sélectionné. Renvoie `false` si la sélection n'existe plus.
+fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool {
+    let lang = app.lang.clone();
+    let Some(mut o) = app.doc.as_ref().and_then(|d| d.project.pages.get(pg)).and_then(|p| p.overlays.get(oi)).cloned() else { return false };
+    let mut changed = false;
+    let mut action = None;
+    heading(ui, &lang.t(o.key()));
+    match &mut o {
+        Overlay::Text { rect, text, style } => {
+            label(ui, &lang.t("props.text"));
+            let edit = ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY));
+            if std::mem::take(&mut app.viewer.focus_text) {
+                edit.request_focus();
+            }
+            changed |= edit.changed();
+            changed |= text_style(ui, &lang, "sel_text", style);
+            if changed {
+                // La hauteur suit le texte ; la largeur reste celle choisie.
+                rect.h = model::text_box_height(text, style, rect.w);
+            }
+        }
+        Overlay::Shape { stroke, fill, .. } => {
+            let mut has_stroke = stroke.is_some();
+            if ui.checkbox(&mut has_stroke, Text::Label.rich(lang.t("props.outline"))).changed() {
+                *stroke = has_stroke.then(Stroke::default);
+                changed = true;
+            }
+            if let Some(s) = stroke.as_mut() {
+                changed |= stroke_row(ui, &lang, s);
+            }
+            changed |= optional_color(ui, &lang.t("props.fill"), fill, Color([219, 234, 254, 255]));
+        }
+        Overlay::Line { stroke, .. } | Overlay::Ink { stroke, .. } => changed |= stroke_row(ui, &lang, stroke),
+        Overlay::Highlight { color, .. } => {
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("props.color"));
+                changed |= color_button(ui, color, true);
+            });
+        }
+        Overlay::Image { image, .. } => {
+            label(ui, &format!("{} × {} px", image.rgba.width(), image.rgba.height()));
+        }
+        Overlay::Whiteout { .. } => label(ui, &lang.t("props.whiteout_help")),
+    }
+    // Position et taille, en millimètres.
+    ui.add_space(tk::SPACE_2);
+    label(ui, &lang.t("props.position"));
+    let mut b = o.bounds();
+    let mut geo_changed = false;
+    // Deux lignes compactes (X / Y, L / H) : tiennent dans la largeur du panneau.
+    let mut field = |ui: &mut egui::Ui, name: &str, v: &mut f32, min: f32| {
+        ui.label(Text::Label.rich(name).color(tk::TEXT_SECONDARY));
+        let mut mm = pt_to_mm(*v);
+        let r = ui.add_sized([86.0, 24.0], egui::DragValue::new(&mut mm).speed(0.5).range(min..=2000.0).suffix(" mm").max_decimals(1));
+        if r.changed() {
+            *v = mm_to_pt(mm);
+            geo_changed = true;
+        }
+    };
+    ui.horizontal(|ui| {
+        field(ui, "X", &mut b.x, -2000.0);
+        field(ui, "Y", &mut b.y, -2000.0);
+    });
+    ui.horizontal(|ui| {
+        field(ui, "L", &mut b.w, 1.0);
+        field(ui, "H", &mut b.h, 1.0);
+    });
+    if geo_changed {
+        o.set_bounds(b);
+        changed = true;
+    }
+    ui.add_space(tk::SPACE_2);
+    ui.horizontal_wrapped(|ui| {
+        if ui_kit::icon_button(ui, icons::UP, &lang.t("props.forward")).clicked() {
+            action = Some(Layer::Forward);
+        }
+        if ui_kit::icon_button(ui, icons::DOWN, &lang.t("props.backward")).clicked() {
+            action = Some(Layer::Backward);
+        }
+        if ui_kit::icon_button(ui, icons::DUPLICATE, &lang.t("props.duplicate")).clicked() {
+            action = Some(Layer::Duplicate);
+        }
+        if ui_kit::icon_button(ui, ui_kit::icons::TRASH, &lang.t("props.delete")).clicked() {
+            action = Some(Layer::Delete);
+        }
+    });
+    let Some(doc) = app.doc.as_mut() else { return true };
+    if changed {
+        // Une seule étape d'annulation par session de modification d'un élément.
+        if app.viewer.props_session != Some((pg, oi)) {
+            doc.history.record(&doc.project);
+            app.viewer.props_session = Some((pg, oi));
+        }
+        doc.dirty = true;
+        doc.project.pages[pg].overlays[oi] = o;
+    }
+    if let Some(a) = action {
+        let overlays = &mut doc.edit().pages[pg].overlays;
+        let sel = match a {
+            Layer::Forward if oi + 1 < overlays.len() => {
+                overlays.swap(oi, oi + 1);
+                Some((pg, oi + 1))
+            }
+            Layer::Backward if oi > 0 => {
+                overlays.swap(oi, oi - 1);
+                Some((pg, oi - 1))
+            }
+            Layer::Duplicate => {
+                let mut copy = overlays[oi].clone();
+                copy.translate(10.0, 10.0);
+                overlays.push(copy);
+                Some((pg, overlays.len() - 1))
+            }
+            Layer::Delete => {
+                overlays.remove(oi);
+                None
+            }
+            _ => Some((pg, oi)),
+        };
+        app.viewer.select(sel);
+    }
+    true
+}
+
+enum Layer {
+    Forward,
+    Backward,
+    Duplicate,
+    Delete,
+}
+
+/// Réglages des prochains éléments créés avec l'outil actif.
+fn defaults(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    let tool = app.viewer.tool;
+    let key = super::viewer::TOOLS.iter().find(|(t, _, _)| *t == tool).map(|(_, _, k)| *k).unwrap_or("tool.select");
+    heading(ui, &lang.t(key));
+    ui.label(Text::Body.rich(lang.t(&format!("{key}_help"))).color(tk::TEXT_SECONDARY));
+    ui.add_space(tk::SPACE_2);
+    let v = &mut app.viewer;
+    match tool {
+        Tool::Text => {
+            text_style(ui, &lang, "def_text", &mut v.style);
+        }
+        Tool::Rectangle | Tool::Ellipse => {
+            stroke_row(ui, &lang, &mut v.stroke);
+            optional_color(ui, &lang.t("props.fill"), &mut v.fill, Color([219, 234, 254, 255]));
+        }
+        Tool::Line | Tool::Ink => {
+            stroke_row(ui, &lang, &mut v.stroke);
+        }
+        Tool::Highlight => {
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("props.color"));
+                color_button(ui, &mut v.highlight, true);
+            });
+        }
+        Tool::Image => {
+            if let Some(img) = &v.pending_image {
+                label(ui, &format!("{} × {} px", img.rgba.width(), img.rgba.height()));
+            }
+        }
+        Tool::Whiteout | Tool::Select => {}
+    }
+}
+
+/// Page courante : informations et actions rapides.
+fn page_panel(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    let Some(doc) = app.doc.as_ref() else { return };
+    let i = app.viewer.current.min(doc.project.pages.len().saturating_sub(1));
+    let count = doc.project.pages.len();
+    heading(ui, &lang.tf("props.page", &[("number", &(i + 1).to_string()), ("count", &count.to_string())]));
+    let Some(page) = doc.project.pages.get(i) else {
+        ui.label(Text::Body.rich(lang.t("props.no_page")).color(tk::TEXT_SECONDARY));
+        return;
+    };
+    let (w, h) = page.display_size(&app.sources);
+    label(ui, &Paper::describe(w, h, &lang.t("paper.portrait"), &lang.t("paper.landscape")));
+    if page.rotation.degrees() != 0 {
+        label(ui, &lang.tf("props.rotated", &[("degrees", &page.rotation.degrees().to_string())]));
+    }
+    if !page.overlays.is_empty() {
+        label(ui, &lang.tf("props.elements", &[("count", &page.overlays.len().to_string())]));
+    }
+    ui.label(Text::Body.rich(lang.t("props.page_help")).color(tk::TEXT_SECONDARY));
+    ui.add_space(tk::SPACE_2);
+    let size = (w, h);
+    let mut act = None;
+    ui.vertical(|ui| {
+        if ui_kit::button_icon(ui, icons::BLANK, &lang.t("pages.insert_blank"), ButtonKind::Secondary).clicked() {
+            act = Some(0);
+        }
+        if ui_kit::button_icon(ui, icons::INSERT, &lang.t("pages.insert_pdf"), ButtonKind::Secondary).clicked() {
+            act = Some(1);
+        }
+        if ui_kit::button_icon(ui, icons::DUPLICATE, &lang.t("pages.duplicate"), ButtonKind::Secondary).clicked() {
+            act = Some(2);
+        }
+        if ui_kit::button_icon(ui, ui_kit::icons::TRASH, &lang.t("pages.delete"), ButtonKind::Secondary).clicked() {
+            act = Some(3);
+        }
+    });
+    ui.add_space(tk::SPACE_4);
+    label(ui, &pages_label(&lang, count));
+    match act {
+        Some(0) => {
+            if let Some(doc) = app.doc.as_mut() {
+                doc.edit().pages.insert(i + 1, PageRef::blank(size));
+                app.viewer.scroll_to = Some(i + 1);
+            }
+        }
+        Some(1) => app.browse_insert(i + 1),
+        Some(2) => {
+            if let Some(doc) = app.doc.as_mut() {
+                let copy = doc.project.pages[i].duplicate();
+                doc.edit().pages.insert(i + 1, copy);
+            }
+        }
+        Some(3) => {
+            if let Some(doc) = app.doc.as_mut() {
+                // Un PDF garde au moins une page.
+                if doc.project.pages.len() > 1 {
+                    doc.edit().pages.remove(i);
+                }
+            }
+        }
+        _ => {}
+    }
+}

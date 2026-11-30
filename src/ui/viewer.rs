@@ -1,0 +1,725 @@
+//! Éditeur : lecture en défilement continu, zoom, outils d'ajout (texte, image, formes,
+//! surlignage, masquage, tracé à main levée), sélection, déplacement, redimensionnement
+//! et recherche dans le texte.
+
+use super::page_view::{self, PageGeom};
+use super::{icons, toggle_icon, workspace};
+use crate::app::App;
+use crate::engine::{Reply, SearchHit};
+use crate::geometry::{Rect, Rotation};
+use crate::model::{self, Color, ImageData, Overlay, PageSource, ShapeKind, SourceId, Stroke, TextStyle};
+use egui::{Color32, Pos2, Sense, Vec2};
+use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Tool {
+    #[default]
+    Select,
+    Text,
+    Image,
+    Rectangle,
+    Ellipse,
+    Line,
+    Highlight,
+    Whiteout,
+    Ink,
+}
+
+/// Outils : (outil, icône, clé de langue).
+pub const TOOLS: [(Tool, &str, &str); 9] = [
+    (Tool::Select, icons::SELECT, "tool.select"),
+    (Tool::Text, icons::TEXT, "tool.text"),
+    (Tool::Image, icons::IMAGE, "tool.image"),
+    (Tool::Rectangle, icons::RECTANGLE, "tool.rectangle"),
+    (Tool::Ellipse, icons::ELLIPSE, "tool.ellipse"),
+    (Tool::Line, icons::LINE, "tool.line"),
+    (Tool::Highlight, icons::HIGHLIGHT, "tool.highlight"),
+    (Tool::Whiteout, icons::WHITEOUT, "tool.whiteout"),
+    (Tool::Ink, icons::INK, "tool.ink"),
+];
+
+/// Échelle « 100 % » : 1 point PDF = 1/72 de pouce, affiché à 96 points écran par pouce.
+pub const ACTUAL: f32 = 96.0 / 72.0;
+const ZOOM_MIN: f32 = 0.1;
+const ZOOM_MAX: f32 = 8.0;
+/// Espace entre deux pages, en points écran.
+const GAP: f32 = 16.0;
+/// Rayon de prise des poignées de redimensionnement, en points écran.
+const HANDLE: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+    FitWidth,
+    Scale(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handle {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+enum Drag {
+    /// Création d'un élément : coin de départ et position actuelle (points de page).
+    Create { page: usize, start: (f32, f32), now: (f32, f32) },
+    Ink { page: usize, points: Vec<(f32, f32)> },
+    Move { page: usize, last: (f32, f32) },
+    Resize { page: usize, handle: Handle, orig: Rect },
+}
+
+/// Résultat de recherche rattaché à une page du document.
+pub struct Hit {
+    pub page: usize,
+    pub rects: Vec<[f32; 4]>,
+}
+
+pub struct ViewerState {
+    pub tool: Tool,
+    pub zoom: Zoom,
+    /// Page la plus visible (actions « page courante »).
+    pub current: usize,
+    /// Élément sélectionné : (page, index de l'élément).
+    pub selected: Option<(usize, usize)>,
+    drag: Option<Drag>,
+    /// Réglages des prochains éléments créés.
+    pub style: TextStyle,
+    pub stroke: Stroke,
+    pub fill: Option<Color>,
+    pub highlight: Color,
+    pub search: String,
+    search_rx: Vec<(SourceId, Reply<Vec<SearchHit>>)>,
+    pub hits: Vec<Hit>,
+    pub hit: usize,
+    pub scroll_to: Option<usize>,
+    /// Image choisie, en attente d'être posée sur une page.
+    pub pending_image: Option<Arc<ImageData>>,
+    /// Le champ de texte des propriétés doit prendre le focus.
+    pub focus_text: bool,
+    /// Modification en cours dans le panneau des propriétés (une seule étape d'annulation).
+    pub props_session: Option<(usize, usize)>,
+    /// Échelle « pleine largeur », calculée au dessin (dépend de la largeur de la zone).
+    pub fit: f32,
+}
+
+impl Default for ViewerState {
+    fn default() -> Self {
+        ViewerState {
+            tool: Tool::Select,
+            zoom: Zoom::FitWidth,
+            current: 0,
+            selected: None,
+            drag: None,
+            style: TextStyle::default(),
+            stroke: Stroke::default(),
+            fill: None,
+            highlight: Color::HIGHLIGHT,
+            search: String::new(),
+            search_rx: vec![],
+            hits: vec![],
+            hit: 0,
+            scroll_to: None,
+            pending_image: None,
+            focus_text: false,
+            props_session: None,
+            fit: 1.0,
+        }
+    }
+}
+
+impl ViewerState {
+    /// Nouveau document : position, sélection et recherche remises à zéro (les réglages restent).
+    pub fn reset(&mut self) {
+        self.current = 0;
+        self.selected = None;
+        self.drag = None;
+        self.hits.clear();
+        self.search_rx.clear();
+        self.scroll_to = Some(0);
+        self.props_session = None;
+    }
+
+    pub fn select(&mut self, sel: Option<(usize, usize)>) {
+        if self.selected != sel {
+            self.props_session = None;
+        }
+        self.selected = sel;
+    }
+}
+
+/// Résultats de recherche arrivés.
+pub fn poll(app: &mut App) {
+    let Some(doc) = app.doc.as_ref() else { return };
+    let mut arrived = false;
+    let mut i = 0;
+    while i < app.viewer.search_rx.len() {
+        let (src, rx) = &app.viewer.search_rx[i];
+        match rx.try_recv() {
+            Ok(Ok(hits)) => {
+                for h in hits {
+                    for (pi, p) in doc.project.pages.iter().enumerate() {
+                        if p.source == (PageSource::Pdf { src: *src, index: h.index }) {
+                            // Rectangles exacts seulement sans rotation ni changement de format.
+                            let rects = if p.rotation == Rotation::R0 && p.size.is_none() { h.rects.clone() } else { vec![] };
+                            app.viewer.hits.push(Hit { page: pi, rects });
+                        }
+                    }
+                }
+                app.viewer.search_rx.remove(i);
+                arrived = true;
+            }
+            Ok(Err(_)) => {
+                app.viewer.search_rx.remove(i);
+            }
+            Err(_) => i += 1,
+        }
+    }
+    if arrived && app.viewer.search_rx.is_empty() {
+        app.viewer.hits.sort_by_key(|h| h.page);
+        app.viewer.hit = 0;
+        match app.viewer.hits.first() {
+            Some(h) => app.viewer.scroll_to = Some(h.page),
+            None => {
+                app.toasts.push(Tone::Info, app.lang.t("search.none"), app.viewer.search.clone());
+            }
+        }
+    }
+}
+
+fn start_search(app: &mut App) {
+    let Some(doc) = app.doc.as_ref() else { return };
+    app.viewer.hits.clear();
+    let q = app.viewer.search.trim().to_string();
+    if q.is_empty() {
+        return;
+    }
+    app.viewer.search_rx = doc.project.used_sources().into_iter().map(|src| (src, app.engine.search(src, q.clone()))).collect();
+}
+
+pub fn show(app: &mut App, ctx: &egui::Context) {
+    if app.doc.is_none() {
+        return empty(app, ctx);
+    }
+    drop_abandoned_texts(app);
+    let mut keys_free = !ctx.wants_keyboard_input();
+    workspace(ctx, |ui| {
+        tools_row(app, ui);
+        egui::SidePanel::left("viewer_thumbs").resizable(true).default_width(150.0).width_range(110.0..=260.0).frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_2))).show_inside(ui, |ui| thumbnails(app, ui));
+        egui::SidePanel::right("viewer_props").resizable(false).exact_width(270.0).frame(egui::Frame::new().inner_margin(ui_kit::theme::margin(tk::SPACE_3))).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| super::props::show(app, ui));
+        });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(tk::BG_PANEL)).show_inside(ui, |ui| pages_view(app, ui));
+    });
+    keys_free &= !ctx.wants_keyboard_input();
+    if keys_free {
+        keyboard(app, ctx);
+    }
+}
+
+/// Un bloc de texte créé puis laissé vide (on a cliqué ailleurs) est retiré : il
+/// n'apparaîtrait pas dans le PDF et gênerait la sélection.
+fn drop_abandoned_texts(app: &mut App) {
+    let Some(doc) = app.doc.as_mut() else { return };
+    let selected = app.viewer.selected;
+    for (pi, page) in doc.project.pages.iter_mut().enumerate() {
+        let mut oi = 0;
+        page.overlays.retain(|o| {
+            let keep = !matches!(o, Overlay::Text { text, .. } if text.trim().is_empty()) || selected == Some((pi, oi));
+            oi += 1;
+            keep
+        });
+    }
+}
+
+fn empty(app: &mut App, ctx: &egui::Context) {
+    workspace(ctx, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let l = app.lang.clone();
+            match super::empty_state(ui, &l.t("doc.empty_title"), &l.t("doc.empty_text")) {
+                ui_kit::DropResult::Browse => app.browse_open(),
+                // Le dépôt sur la fenêtre est traité par `ui::handle_drop`.
+                ui_kit::DropResult::Dropped(_) | ui_kit::DropResult::None => {}
+            }
+            ui.horizontal(|ui| {
+                if ui_kit::button_icon(ui, icons::OPEN, &l.t("toolbar.open"), ButtonKind::Primary).clicked() {
+                    app.browse_open();
+                }
+                if ui_kit::button_icon(ui, icons::NEW, &l.t("toolbar.new"), ButtonKind::Secondary).clicked() {
+                    app.new_document();
+                }
+            });
+            let recent: Vec<_> = app.settings.recent.iter().filter(|p| p.is_file()).cloned().collect();
+            if !recent.is_empty() {
+                ui.add_space(tk::SPACE_4);
+                ui.label(Text::Heading.rich(l.t("doc.recent")).color(tk::TEXT_PRIMARY));
+                for p in recent {
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let r = ui.add(egui::Button::new(Text::Body.rich(format!("{}  {name}", ui_kit::icons::FILE))).frame(false)).on_hover_text(p.display().to_string());
+                    if r.clicked() {
+                        app.request_open(vec![p]);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn tools_row(app: &mut App, ui: &mut egui::Ui) {
+    let l = app.lang.clone();
+    ui.horizontal(|ui| {
+        let (can_undo, can_redo) = app.doc.as_ref().map(|d| (d.history.can_undo(), d.history.can_redo())).unwrap_or((false, false));
+        ui.add_enabled_ui(can_undo, |ui| {
+            if ui_kit::icon_button(ui, icons::UNDO, &l.t("viewer.undo")).clicked() {
+                app.undo();
+            }
+        });
+        ui.add_enabled_ui(can_redo, |ui| {
+            if ui_kit::icon_button(ui, icons::REDO, &l.t("viewer.redo")).clicked() {
+                app.redo();
+            }
+        });
+        ui.separator();
+        for (tool, icon, key) in TOOLS {
+            if toggle_icon(ui, app.viewer.tool == tool, icon, &l.t(key)).clicked() {
+                set_tool(app, tool);
+            }
+        }
+        ui.separator();
+        let scale = current_scale(app);
+        if ui_kit::icon_button(ui, icons::ZOOM_OUT, &l.t("viewer.zoom_out")).clicked() {
+            app.viewer.zoom = Zoom::Scale((scale / 1.25).max(ZOOM_MIN));
+        }
+        ui.label(Text::Label.rich(format!("{:.0} %", scale / ACTUAL * 100.0)).color(tk::TEXT_SECONDARY));
+        if ui_kit::icon_button(ui, icons::ZOOM_IN, &l.t("viewer.zoom_in")).clicked() {
+            app.viewer.zoom = Zoom::Scale((scale * 1.25).min(ZOOM_MAX));
+        }
+        if toggle_icon(ui, app.viewer.zoom == Zoom::FitWidth, icons::FIT_WIDTH, &l.t("viewer.fit_width")).clicked() {
+            app.viewer.zoom = Zoom::FitWidth;
+        }
+        ui.separator();
+        if ui_kit::icon_button(ui, icons::ROTATE_LEFT, &l.t("viewer.rotate_left")).clicked() {
+            rotate_current(app, false);
+        }
+        if ui_kit::icon_button(ui, icons::ROTATE_RIGHT, &l.t("viewer.rotate_right")).clicked() {
+            rotate_current(app, true);
+        }
+        ui.separator();
+        let field = ui.add(egui::TextEdit::singleline(&mut app.viewer.search).hint_text(l.t("search.hint")).desired_width(150.0));
+        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+            field.request_focus();
+        }
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            start_search(app);
+        }
+        if !app.viewer.hits.is_empty() {
+            let n = app.viewer.hits.len();
+            if ui_kit::icon_button(ui, icons::UP, &l.t("search.previous")).clicked() {
+                app.viewer.hit = (app.viewer.hit + n - 1) % n;
+                app.viewer.scroll_to = Some(app.viewer.hits[app.viewer.hit].page);
+            }
+            ui.label(Text::Label.rich(format!("{}/{n}", app.viewer.hit + 1)).color(tk::TEXT_SECONDARY));
+            if ui_kit::icon_button(ui, icons::DOWN, &l.t("search.next")).clicked() {
+                app.viewer.hit = (app.viewer.hit + 1) % n;
+                app.viewer.scroll_to = Some(app.viewer.hits[app.viewer.hit].page);
+            }
+        }
+    });
+}
+
+pub fn set_tool(app: &mut App, tool: Tool) {
+    app.viewer.tool = tool;
+    app.viewer.drag = None;
+    if tool != Tool::Select {
+        app.viewer.select(None);
+    }
+    // Outil image : l'image est choisie tout de suite, puis posée d'un clic.
+    if tool == Tool::Image && app.viewer.pending_image.is_none() {
+        let mut dialog = rfd::FileDialog::new().add_filter(app.lang.t("dialog.images"), crate::convert::IMAGE_EXT);
+        if let Some(d) = app.dialog_dir() {
+            dialog = dialog.set_directory(d);
+        }
+        match dialog.pick_file() {
+            Some(path) => {
+                app.remember_dir(&path);
+                match std::fs::read(&path).map_err(|e| e.to_string()).and_then(ImageData::from_bytes) {
+                    Ok(img) => {
+                        app.viewer.pending_image = Some(Arc::new(img));
+                        app.toasts.push(Tone::Info, app.lang.t("viewer.place_image"), String::new());
+                    }
+                    Err(e) => {
+                        app.toasts.push(Tone::Error, app.lang.t("viewer.image_failed"), e);
+                        app.viewer.tool = Tool::Select;
+                    }
+                }
+            }
+            None => app.viewer.tool = Tool::Select,
+        }
+    }
+}
+
+fn rotate_current(app: &mut App, clockwise: bool) {
+    let i = app.viewer.current;
+    if let Some(doc) = app.doc.as_mut() {
+        if let Some(p) = doc.edit().pages.get_mut(i) {
+            p.rotation = if clockwise { p.rotation.clockwise() } else { p.rotation.counter_clockwise() };
+            // Les éléments ajoutés restent à leur place dans la page vue : ils sont gardés tels quels.
+        }
+    }
+}
+
+fn current_scale(app: &App) -> f32 {
+    match app.viewer.zoom {
+        Zoom::Scale(s) => s,
+        Zoom::FitWidth => app.viewer.fit,
+    }
+}
+
+fn thumbnails(app: &mut App, ui: &mut egui::Ui) {
+    let Some(doc) = app.doc.as_ref() else { return };
+    let count = doc.project.pages.len();
+    let width = ui.available_width() - tk::SPACE_2;
+    let mut clicked = None;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("thumbs_scroll").show(ui, |ui| {
+        for i in 0..count {
+            let page = &app.doc.as_ref().unwrap().project.pages[i];
+            let (w, h) = page.display_size(&app.sources);
+            let scale = width / w.max(1.0);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h * scale + 18.0), Sense::click());
+            if ui.is_rect_visible(rect) {
+                let geom = PageGeom::new(rect.min, (w, h), scale);
+                let page = page.clone();
+                page_view::paint_page(ui, ui.painter(), geom, &page, &app.sources, &mut app.thumbs, &app.engine);
+                let current = i == app.viewer.current;
+                if current {
+                    ui.painter().rect_stroke(geom.rect.expand(2.0), 2.0, egui::Stroke::new(2.0, tk::ACCENT_RUST), egui::StrokeKind::Outside);
+                }
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.bottom() - 8.0),
+                    egui::Align2::CENTER_CENTER,
+                    (i + 1).to_string(),
+                    Text::Label.font(),
+                    if current { tk::TEXT_PRIMARY } else { tk::TEXT_SECONDARY },
+                );
+            }
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+            ui.add_space(tk::SPACE_2);
+        }
+    });
+    if let Some(i) = clicked {
+        app.viewer.scroll_to = Some(i);
+        app.viewer.current = i;
+    }
+}
+
+fn pages_view(app: &mut App, ui: &mut egui::Ui) {
+    let avail = ui.available_size();
+    let sizes: Vec<(f32, f32)> = app.doc.as_ref().unwrap().project.pages.iter().map(|p| p.display_size(&app.sources)).collect();
+    let max_w = sizes.iter().map(|s| s.0).fold(1.0, f32::max);
+    let fit = ((avail.x - 2.0 * GAP - 14.0) / max_w).clamp(ZOOM_MIN, ZOOM_MAX);
+    app.viewer.fit = fit;
+    // Ctrl + molette : zoom.
+    let zoom_delta = ui.input(|i| i.zoom_delta());
+    if zoom_delta != 1.0 && ui.rect_contains_pointer(ui.max_rect()) {
+        let s = current_scale(app);
+        app.viewer.zoom = Zoom::Scale((s * zoom_delta).clamp(ZOOM_MIN, ZOOM_MAX));
+    }
+    let scale = current_scale(app);
+    // Position verticale de chaque page.
+    let mut tops = Vec::with_capacity(sizes.len());
+    let mut y = GAP;
+    for s in &sizes {
+        tops.push(y);
+        y += s.1 * scale + GAP;
+    }
+    let total = Vec2::new((max_w * scale + 2.0 * GAP).max(avail.x - 14.0), y);
+    let mut area = egui::ScrollArea::both().auto_shrink([false, false]).id_salt("pages_scroll");
+    if let Some(i) = app.viewer.scroll_to.take() {
+        if let Some(t) = tops.get(i) {
+            area = area.vertical_scroll_offset(t - GAP);
+        }
+    }
+    area.show_viewport(ui, |ui, viewport| {
+        let (full, _) = ui.allocate_exact_size(total, Sense::hover());
+        let origin = full.min;
+        let mut current = None;
+        for (i, size) in sizes.iter().enumerate() {
+            let top = tops[i];
+            let bottom = top + size.1 * scale;
+            if current.is_none() && bottom > viewport.center().y {
+                current = Some(i);
+            }
+            if bottom < viewport.min.y || top > viewport.max.y {
+                continue;
+            }
+            let left = (total.x - size.0 * scale) / 2.0;
+            let geom = PageGeom::new(origin + Vec2::new(left, top), *size, scale);
+            let page = app.doc.as_ref().unwrap().project.pages[i].clone();
+            page_view::paint_page(ui, ui.painter(), geom, &page, &app.sources, &mut app.thumbs, &app.engine);
+            paint_hits(app, ui, i, geom);
+            interact(app, ui, i, geom);
+            paint_selection(app, ui, i, geom);
+        }
+        if let Some(c) = current {
+            app.viewer.current = c;
+        }
+    });
+}
+
+fn paint_hits(app: &App, ui: &egui::Ui, page: usize, geom: PageGeom) {
+    for (n, hit) in app.viewer.hits.iter().enumerate().filter(|(_, h)| h.page == page) {
+        let color = if n == app.viewer.hit { Color32::from_rgba_unmultiplied(249, 115, 22, 110) } else { Color32::from_rgba_unmultiplied(250, 204, 21, 90) };
+        for r in &hit.rects {
+            let min = geom.rect.min + Vec2::new(r[0] * geom.rect.width(), r[1] * geom.rect.height());
+            ui.painter().rect_filled(egui::Rect::from_min_size(min, Vec2::new(r[2] * geom.rect.width(), r[3] * geom.rect.height())), 1.0, color);
+        }
+    }
+}
+
+fn handles(r: egui::Rect) -> [(Handle, Pos2); 4] {
+    [(Handle::TopLeft, r.left_top()), (Handle::TopRight, r.right_top()), (Handle::BottomLeft, r.left_bottom()), (Handle::BottomRight, r.right_bottom())]
+}
+
+/// Élément sous le pointeur (le plus haut d'abord), avec une petite tolérance.
+fn hit_test(page: &model::PageRef, p: (f32, f32), tolerance: f32) -> Option<usize> {
+    page.overlays.iter().enumerate().rev().find(|(_, o)| {
+        let b = o.bounds();
+        Rect::new(b.x - tolerance, b.y - tolerance, b.w + 2.0 * tolerance, b.h + 2.0 * tolerance).contains(p.0, p.1)
+    }).map(|(i, _)| i)
+}
+
+fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
+    let uid = app.doc.as_ref().unwrap().project.pages[i].uid;
+    let resp = ui.interact(geom.rect, egui::Id::new(("page", uid)), Sense::click_and_drag());
+    let tool = app.viewer.tool;
+    let cursor = match tool {
+        Tool::Select => egui::CursorIcon::Default,
+        Tool::Text => egui::CursorIcon::Text,
+        _ => egui::CursorIcon::Crosshair,
+    };
+    let resp = resp.on_hover_cursor(cursor);
+    let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
+    let p = geom.to_page(pos);
+    let (pw, ph) = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
+    let p = (p.0.clamp(0.0, pw), p.1.clamp(0.0, ph));
+
+    if resp.drag_started() {
+        app.viewer.current = i;
+        match tool {
+            Tool::Select => {
+                let doc = app.doc.as_mut().unwrap();
+                // Poignée de l'élément sélectionné ?
+                let handle = app.viewer.selected.filter(|(pg, _)| *pg == i).and_then(|(_, oi)| {
+                    let b = doc.project.pages[i].overlays.get(oi)?.bounds();
+                    handles(geom.rect(b)).into_iter().find(|(_, hp)| hp.distance(pos) <= HANDLE * 1.5).map(|(h, _)| (h, b))
+                });
+                if let Some((handle, orig)) = handle {
+                    doc.edit();
+                    app.viewer.drag = Some(Drag::Resize { page: i, handle, orig });
+                } else if let Some(oi) = hit_test(&doc.project.pages[i], p, 3.0 / geom.scale) {
+                    app.viewer.select(Some((i, oi)));
+                    doc.edit();
+                    app.viewer.drag = Some(Drag::Move { page: i, last: p });
+                } else {
+                    app.viewer.select(None);
+                }
+            }
+            Tool::Ink => app.viewer.drag = Some(Drag::Ink { page: i, points: vec![p] }),
+            _ => app.viewer.drag = Some(Drag::Create { page: i, start: p, now: p }),
+        }
+    }
+    if resp.dragged() {
+        match app.viewer.drag.as_mut() {
+            Some(Drag::Create { page, now, .. }) if *page == i => *now = p,
+            Some(Drag::Ink { page, points }) if *page == i => {
+                // Points trop proches ignorés : tracé léger, sans perte visible.
+                if points.last().map(|l| (l.0 - p.0).hypot(l.1 - p.1) > 0.8).unwrap_or(true) {
+                    points.push(p);
+                }
+            }
+            Some(Drag::Move { page, last }) if *page == i => {
+                let (dx, dy) = (p.0 - last.0, p.1 - last.1);
+                *last = p;
+                if let Some((_, oi)) = app.viewer.selected {
+                    if let Some(o) = app.doc.as_mut().unwrap().project.pages[i].overlays.get_mut(oi) {
+                        o.translate(dx, dy);
+                    }
+                }
+            }
+            Some(Drag::Resize { page, handle, orig }) if *page == i => {
+                // Le coin opposé reste fixe.
+                let anchor = match handle {
+                    Handle::TopLeft => (orig.right(), orig.bottom()),
+                    Handle::TopRight => (orig.x, orig.bottom()),
+                    Handle::BottomLeft => (orig.right(), orig.y),
+                    Handle::BottomRight => (orig.x, orig.y),
+                };
+                let mut r = Rect::from_corners(anchor, p);
+                if let Some((_, oi)) = app.viewer.selected {
+                    let overlays = &mut app.doc.as_mut().unwrap().project.pages[i].overlays;
+                    if let Some(o) = overlays.get_mut(oi) {
+                        // Image : proportions gardées.
+                        if let Overlay::Image { image, .. } = o {
+                            r.h = r.w * image.aspect();
+                            if matches!(handle, Handle::TopLeft | Handle::TopRight) {
+                                r.y = anchor.1 - r.h;
+                            }
+                        }
+                        r.w = r.w.max(4.0);
+                        r.h = r.h.max(4.0);
+                        o.set_bounds(r);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if resp.drag_stopped() {
+        if let Some(drag) = app.viewer.drag.take() {
+            finish_drag(app, i, drag, (pw, ph));
+        }
+    } else if resp.clicked() {
+        match tool {
+            Tool::Select => {
+                let doc = app.doc.as_ref().unwrap();
+                let hit = hit_test(&doc.project.pages[i], p, 3.0 / geom.scale);
+                app.viewer.select(hit.map(|oi| (i, oi)));
+                if resp.double_clicked() && hit.is_some() {
+                    app.viewer.focus_text = true;
+                }
+            }
+            Tool::Ink => finish_drag(app, i, Drag::Ink { page: i, points: vec![p] }, (pw, ph)),
+            _ => finish_drag(app, i, Drag::Create { page: i, start: p, now: p }, (pw, ph)),
+        }
+    }
+    // Aperçu de l'élément en cours de création.
+    match &app.viewer.drag {
+        Some(Drag::Create { page, start, now }) if *page == i => {
+            let stroke = egui::Stroke::new(1.0, tk::ACCENT_RUST);
+            if tool == Tool::Line {
+                ui.painter().line_segment([geom.to_screen(*start), geom.to_screen(*now)], egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui()));
+            } else {
+                ui.painter().rect_stroke(geom.rect(Rect::from_corners(*start, *now)), 0.0, stroke, egui::StrokeKind::Middle);
+            }
+        }
+        Some(Drag::Ink { page, points }) if *page == i => {
+            let pts: Vec<Pos2> = points.iter().map(|p| geom.to_screen(*p)).collect();
+            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui())));
+        }
+        _ => {}
+    }
+}
+
+/// Crée l'élément dessiné (ou posé d'un clic).
+fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
+    let v = &app.viewer;
+    let overlay = match drag {
+        Drag::Ink { points, .. } => Some(Overlay::Ink { points, stroke: v.stroke }),
+        Drag::Create { start, now, .. } => {
+            let r = Rect::from_corners(start, now);
+            // Simple clic : taille par défaut à partir du point cliqué.
+            let tiny = r.w < 3.0 && r.h < 3.0;
+            let sized = |w: f32, h: f32| if tiny { Rect::new(start.0, start.1, w.min(page_size.0 - start.0).max(20.0), h) } else { r };
+            match v.tool {
+                Tool::Text => {
+                    // Bloc vide : le texte se tape dans le panneau (indication affichée à l'écran seulement).
+                    let w = if tiny { 200.0 } else { r.w.max(20.0) };
+                    let rect = Rect::new(r.x, r.y, w.min(page_size.0 - r.x).max(20.0), model::text_box_height("", &v.style, w));
+                    Some(Overlay::Text { rect, text: String::new(), style: v.style })
+                }
+                Tool::Image => v.pending_image.clone().map(|image| {
+                    let w = if tiny { (image.rgba.width() as f32 * 0.75).min(page_size.0 * 0.5) } else { r.w.max(10.0) };
+                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image }
+                }),
+                Tool::Rectangle => Some(Overlay::Shape { rect: sized(120.0, 60.0), kind: ShapeKind::Rectangle, stroke: Some(v.stroke), fill: v.fill }),
+                Tool::Ellipse => Some(Overlay::Shape { rect: sized(80.0, 80.0), kind: ShapeKind::Ellipse, stroke: Some(v.stroke), fill: v.fill }),
+                Tool::Line if !tiny => Some(Overlay::Line { a: start, b: now, stroke: v.stroke }),
+                Tool::Highlight => Some(Overlay::Highlight { rect: sized(150.0, 14.0), color: v.highlight }),
+                Tool::Whiteout => Some(Overlay::Whiteout { rect: sized(120.0, 20.0) }),
+                _ => None,
+            }
+        }
+        // Déplacement / redimensionnement : déjà appliqués pendant le glisser.
+        Drag::Move { .. } | Drag::Resize { .. } => None,
+    };
+    let Some(overlay) = overlay else { return };
+    let is_text = matches!(overlay, Overlay::Text { .. });
+    let doc = app.doc.as_mut().unwrap();
+    let page = &mut doc.edit().pages[i];
+    page.overlays.push(overlay);
+    let idx = page.overlays.len() - 1;
+    // Texte et image : on revient à la sélection, l'élément est prêt à être modifié.
+    if is_text || app.viewer.tool == Tool::Image {
+        app.viewer.tool = Tool::Select;
+        app.viewer.pending_image = None;
+        app.viewer.select(Some((i, idx)));
+        app.viewer.focus_text = is_text;
+    }
+}
+
+fn paint_selection(app: &App, ui: &egui::Ui, i: usize, geom: PageGeom) {
+    let Some((pg, oi)) = app.viewer.selected else { return };
+    if pg != i {
+        return;
+    }
+    let Some(o) = app.doc.as_ref().and_then(|d| d.project.pages.get(i)).and_then(|p| p.overlays.get(oi)) else { return };
+    let r = geom.rect(o.bounds()).expand(2.0);
+    let painter = ui.painter();
+    // Bloc de texte encore vide : indication à l'écran (jamais écrite dans le PDF).
+    if let Overlay::Text { text, style, .. } = o {
+        if text.is_empty() {
+            let font = egui::FontId::new(style.size * geom.scale, style.font.egui_family());
+            painter.text(r.left_top() + Vec2::splat(2.0), egui::Align2::LEFT_TOP, app.lang.t("viewer.new_text"), font, Color32::from_gray(150));
+        }
+    }
+    for w in [[r.left_top(), r.right_top()], [r.right_top(), r.right_bottom()], [r.right_bottom(), r.left_bottom()], [r.left_bottom(), r.left_top()]] {
+        painter.extend(egui::Shape::dashed_line(&w, egui::Stroke::new(1.0, tk::ACCENT_TEAL), 4.0, 3.0));
+    }
+    for (_, p) in handles(geom.rect(o.bounds())) {
+        let h = egui::Rect::from_center_size(p, Vec2::splat(HANDLE * 1.4));
+        painter.rect(h, 1.0, Color32::WHITE, egui::Stroke::new(1.0, tk::ACCENT_TEAL), egui::StrokeKind::Middle);
+    }
+}
+
+/// Raccourcis de l'éditeur (hors saisie de texte).
+fn keyboard(app: &mut App, ctx: &egui::Context) {
+    use egui::Key;
+    let (del, esc, arrows, shift) = ctx.input(|i| {
+        let d = |k: Key| if i.key_pressed(k) { 1.0 } else { 0.0 };
+        (
+            i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+            i.key_pressed(Key::Escape),
+            (d(Key::ArrowRight) - d(Key::ArrowLeft), d(Key::ArrowDown) - d(Key::ArrowUp)),
+            i.modifiers.shift,
+        )
+    });
+    if esc {
+        app.viewer.select(None);
+        app.viewer.tool = Tool::Select;
+        app.viewer.pending_image = None;
+    }
+    let Some((pg, oi)) = app.viewer.selected else {
+        // Sans sélection : flèches gauche / droite = page précédente / suivante.
+        if let (true, Some(doc)) = (arrows.0 != 0.0, app.doc.as_ref()) {
+            let n = doc.project.pages.len();
+            let c = app.viewer.current as i64 + arrows.0 as i64;
+            app.viewer.scroll_to = Some(c.clamp(0, n as i64 - 1) as usize);
+        }
+        return;
+    };
+    let Some(doc) = app.doc.as_mut() else { return };
+    if del {
+        if oi < doc.project.pages.get(pg).map(|p| p.overlays.len()).unwrap_or(0) {
+            doc.edit().pages[pg].overlays.remove(oi);
+        }
+        app.viewer.select(None);
+    } else if arrows != (0.0, 0.0) {
+        let step = if shift { 10.0 } else { 1.0 };
+        if let Some(o) = doc.edit().pages.get_mut(pg).and_then(|p| p.overlays.get_mut(oi)) {
+            o.translate(arrows.0 * step, arrows.1 * step);
+        }
+    }
+}
