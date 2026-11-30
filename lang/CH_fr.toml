@@ -80,6 +80,7 @@ ink = "Main levée"
 ink_help = "Dessinez à main levée : signature, note manuscrite, cercle autour d'un passage."
 
 [viewer]
+drop_image = "Déposer pour insérer l'image ici"
 page_add = "Ajouter une page vierge après celle-ci"
 page_remove = "Retirer cette page (Ctrl+Z pour annuler)"
 undo = "Annuler (Ctrl+Z)"
@@ -101,6 +102,11 @@ next = "Résultat suivant"
 none = "Introuvable"
 
 [props]
+image_quality = "Qualité dans le PDF"
+image_quality_help = "Originale : l'image est gardée telle quelle (meilleure qualité). Compressée : réduite à 200 ppp à sa taille imprimée et enregistrée en JPEG 85 %, pour un fichier plus léger (une image transparente reste sans perte)."
+image_original = "Originale"
+image_compressed = "Compressée"
+image_low_dpi = "Résolution faible à cette taille : l'image peut paraître floue à l'impression."
 underline = "Souligné"
 list_bullets = "Liste à puces"
 list_numbers = "Liste numérotée"

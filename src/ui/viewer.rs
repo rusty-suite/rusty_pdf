@@ -112,6 +112,11 @@ pub struct ViewerState {
     pub props_session: Option<(usize, usize)>,
     /// Échelle « pleine largeur », calculée au dessin (dépend de la largeur de la zone).
     pub fit: f32,
+    /// Pages dessinées à l'image précédente et leur position à l'écran : cible d'un
+    /// fichier déposé depuis l'explorateur.
+    pub visible_pages: Vec<(usize, PageGeom)>,
+    /// Lot d'images en cours de lecture (dépôt ou sélection multiple).
+    pub batch: Option<ImageBatch>,
 }
 
 impl Default for ViewerState {
@@ -136,6 +141,8 @@ impl Default for ViewerState {
             editing: None,
             props_session: None,
             fit: 1.0,
+            visible_pages: vec![],
+            batch: None,
         }
     }
 }
@@ -165,8 +172,22 @@ impl ViewerState {
     }
 }
 
+/// Taille d'une image posée : sa taille naturelle à 96 ppp (comme à l'écran), réduite
+/// seulement si elle dépasse `room` (proportions gardées). Aucune autre limite : la
+/// qualité reste celle de l'original.
+pub fn natural_size(image: &ImageData, room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (image.rgba.width() as f32 * 0.75, image.rgba.height() as f32 * 0.75);
+    let k = (room.0.max(10.0) / w).min(room.1.max(10.0) / h).min(1.0);
+    ((w * k).max(1.0), (h * k).max(1.0))
+}
+
 /// Image chargée, résultats de recherche arrivés.
 pub fn poll(app: &mut App) {
+    // Lot d'images lu : posé sur sa page.
+    if let Some(loaded) = app.viewer.batch.as_ref().and_then(|b| b.rx.try_recv().ok()) {
+        let batch = app.viewer.batch.take().unwrap();
+        place_batch(app, &batch, loaded);
+    }
     if let Some(r) = app.viewer.image_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
         app.viewer.image_rx = None;
         match r {
@@ -401,8 +422,14 @@ pub fn set_tool(app: &mut App, tool: Tool) {
     // Outil image : l'image est choisie tout de suite, puis posée d'un clic.
     if tool == Tool::Image && app.viewer.pending_image.is_none() {
         let dialog = app.file_dialog().add_filter(app.lang.t("dialog.images"), crate::convert::IMAGE_EXT);
-        match dialog.pick_file() {
-            Some(path) => {
+        match dialog.pick_files().unwrap_or_default() {
+            // Plusieurs images : posées d'un coup au centre de la page courante.
+            paths if paths.len() > 1 => {
+                app.remember_dir(&paths[0]);
+                load_batch(app, paths, None);
+            }
+            paths if paths.len() == 1 => {
+                let path = paths[0].clone();
                 app.remember_dir(&path);
                 // Lecture et décodage en arrière-plan : un fichier OneDrive « en ligne
                 // seulement » est téléchargé à ce moment, une photo se décode en une seconde ;
@@ -414,7 +441,7 @@ pub fn set_tool(app: &mut App, tool: Tool) {
                 app.viewer.image_rx = Some(rx);
                 app.toasts.push(Tone::Info, app.lang.t("viewer.loading_image"), String::new());
             }
-            None => app.viewer.tool = Tool::Select,
+            _ => app.viewer.tool = Tool::Select,
         }
     }
 }
@@ -531,6 +558,7 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
         let (full, _) = ui.allocate_exact_size(total, Sense::hover());
         let origin = full.min;
         let mut current = None;
+        app.viewer.visible_pages.clear();
         for (i, size) in sizes.iter().enumerate() {
             let top = tops[i];
             let bottom = top + size.1 * scale;
@@ -547,6 +575,7 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
             paint_hits(app, ui, i, geom);
             interact(app, ui, i, geom);
             paint_selection(app, ui, i, geom);
+            app.viewer.visible_pages.push((i, geom));
             if app.viewer.editing.as_ref().map(|e| e.page == i).unwrap_or(false) {
                 let ctx = ui.ctx().clone();
                 text_edit::floating_bar(app, &ctx, i, geom);
@@ -555,7 +584,111 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
         if let Some(c) = current {
             app.viewer.current = c;
         }
+        paint_drop_target(app, ui);
     });
+}
+
+// ── Images déposées depuis l'explorateur ─────────────────────────────────────
+
+/// Fichier image (d'après l'extension) : posé sur la page plutôt que converti.
+pub fn is_image(path: &std::path::Path) -> bool {
+    crate::convert::kind_of(path) == crate::convert::InputKind::Image
+}
+
+/// Page visée : celle sous le pointeur, sinon la page courante (Windows ne transmet pas
+/// toujours la position du pointeur pendant un glisser depuis l'explorateur).
+fn drop_target(app: &App, pointer: Option<Pos2>) -> Option<(usize, PageGeom, Option<(f32, f32)>)> {
+    if let Some(p) = pointer {
+        if let Some((i, g)) = app.viewer.visible_pages.iter().find(|(_, g)| g.rect.contains(p)) {
+            return Some((*i, *g, Some(g.to_page(p))));
+        }
+    }
+    let current = app.viewer.current;
+    app.viewer.visible_pages.iter().find(|(i, _)| *i == current).or(app.viewer.visible_pages.first()).map(|(i, g)| (*i, *g, None))
+}
+
+/// Pendant le survol d'images : la page qui les recevra est encadrée.
+fn paint_drop_target(app: &App, ui: &egui::Ui) {
+    let hovering = ui.ctx().input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_deref().is_none_or(is_image)) && !i.raw.hovered_files.is_empty());
+    if !hovering {
+        return;
+    }
+    let pointer = ui.ctx().input(|i| i.pointer.hover_pos());
+    let Some((_, geom, _)) = drop_target(app, pointer) else { return };
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("pdf_drop")));
+    painter.rect_filled(geom.rect, 0.0, tk::ACCENT_RUST.gamma_multiply(0.10));
+    painter.rect_stroke(geom.rect.expand(2.0), 4.0, egui::Stroke::new(3.0, tk::ACCENT_RUST), egui::StrokeKind::Outside);
+    let text = app.lang.t("viewer.drop_image");
+    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), Color32::WHITE);
+    let at = pointer.filter(|p| geom.rect.contains(*p)).unwrap_or(geom.rect.center());
+    let rect = egui::Rect::from_center_size(at + Vec2::new(0.0, -28.0), galley.size() + Vec2::new(24.0, 14.0));
+    painter.rect_filled(rect, 8.0, Color32::from_rgba_unmultiplied(30, 30, 40, 235));
+    painter.galley(rect.min + Vec2::new(12.0, 7.0), galley, Color32::WHITE);
+    ui.ctx().request_repaint();
+}
+
+/// Images en cours de lecture pour un lot (dépôt ou sélection multiple) : page visée,
+/// point d'insertion (None = centre), taille de la page en points.
+pub struct ImageBatch {
+    page: usize,
+    at: Option<(f32, f32)>,
+    page_size: (f32, f32),
+    rx: std::sync::mpsc::Receiver<Vec<(String, Result<ImageData, String>)>>,
+}
+
+/// Lit les images en arrière-plan (un fichier OneDrive « en ligne seulement » est
+/// téléchargé à ce moment) puis les pose sur la page visée (voir `poll`).
+pub fn load_batch(app: &mut App, files: Vec<std::path::PathBuf>, pointer: Option<Pos2>) {
+    let Some((page, geom, at)) = drop_target(app, pointer) else { return };
+    let page_size = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let loaded = files
+            .iter()
+            .map(|f| {
+                let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                (name, std::fs::read(f).map_err(|e| e.to_string()).and_then(ImageData::from_bytes))
+            })
+            .collect();
+        let _ = tx.send(loaded);
+    });
+    app.viewer.batch = Some(ImageBatch { page, at, page_size, rx });
+    app.toasts.push(Tone::Info, app.lang.t("viewer.loading_image"), String::new());
+}
+
+/// Pose un lot d'images lues : centrées sur le point de dépôt (ou au centre de la page),
+/// proportions gardées, en cascade ; la dernière est sélectionnée. Une seule étape
+/// d'annulation pour tout le lot.
+fn place_batch(app: &mut App, batch: &ImageBatch, loaded: Vec<(String, Result<ImageData, String>)>) {
+    let mut images = vec![];
+    for (name, r) in loaded {
+        match r {
+            Ok(img) => images.push(Arc::new(img)),
+            Err(e) => {
+                app.toasts.push(Tone::Error, app.lang.t("viewer.image_failed"), format!("{name} : {e}"));
+            }
+        }
+    }
+    let Some(doc) = app.doc.as_mut() else { return };
+    if images.is_empty() || batch.page >= doc.project.pages.len() {
+        return;
+    }
+    let (pw, ph) = batch.page_size;
+    let center = batch.at.unwrap_or((pw / 2.0, ph / 2.0));
+    let n = images.len();
+    let overlays = &mut doc.edit().pages[batch.page].overlays;
+    for (k, image) in images.into_iter().enumerate() {
+        // Taille naturelle (96 ppp), réduite seulement pour tenir dans la page.
+        let (w, h) = natural_size(&image, (pw, ph));
+        let shift = 24.0 * k as f32 - 12.0 * (n as f32 - 1.0);
+        let x = (center.0 - w / 2.0 + shift).clamp(0.0, (pw - w).max(0.0));
+        let y = (center.1 - h / 2.0 + shift).clamp(0.0, (ph - h).max(0.0));
+        overlays.push(Overlay::Image { rect: Rect::new(x, y, w, h), image, keep_ratio: true, compress: false });
+    }
+    let idx = overlays.len() - 1;
+    app.viewer.tool = Tool::Select;
+    app.viewer.pending_image = None;
+    app.viewer.select(Some((batch.page, idx)));
 }
 
 fn paint_hits(app: &App, ui: &egui::Ui, page: usize, geom: PageGeom) {
@@ -754,8 +887,9 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
                     Some(Overlay::Text { rect, text })
                 }
                 Tool::Image => v.pending_image.clone().map(|image| {
-                    let w = if tiny { (image.rgba.width() as f32 * 0.75).min(page_size.0 * 0.5) } else { r.w.max(10.0) };
-                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image, keep_ratio: true }
+                    // Clic : taille naturelle (dans la page) ; glisser : largeur choisie.
+                    let w = if tiny { natural_size(&image, (page_size.0 - r.x, page_size.1 - r.y)).0 } else { r.w.max(10.0) };
+                    Overlay::Image { rect: Rect::new(r.x, r.y, w, w * image.aspect()), image, keep_ratio: true, compress: false }
                 }),
                 Tool::Rectangle => Some(Overlay::Shape { rect: sized(120.0, 60.0), kind: ShapeKind::Rectangle, stroke: Some(v.stroke), fill: v.fill }),
                 Tool::Ellipse => Some(Overlay::Shape { rect: sized(80.0, 80.0), kind: ShapeKind::Ellipse, stroke: Some(v.stroke), fill: v.fill }),

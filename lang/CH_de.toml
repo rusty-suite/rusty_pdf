@@ -80,6 +80,7 @@ ink = "Freihand"
 ink_help = "Freihand zeichnen: Unterschrift, handschriftliche Notiz, Kreis um eine Stelle."
 
 [viewer]
+drop_image = "Ablegen, um das Bild hier einzufügen"
 page_add = "Leere Seite nach dieser einfügen"
 page_remove = "Diese Seite entfernen (Strg+Z zum Rückgängigmachen)"
 undo = "Rückgängig (Strg+Z)"
@@ -101,6 +102,11 @@ next = "Nächstes Ergebnis"
 none = "Nicht gefunden"
 
 [props]
+image_quality = "Qualität im PDF"
+image_quality_help = "Original: Das Bild bleibt unverändert (beste Qualität). Komprimiert: auf 200 dpi bei Druckgrösse verkleinert und als JPEG 85 % gespeichert, für eine kleinere Datei (transparente Bilder bleiben verlustfrei)."
+image_original = "Original"
+image_compressed = "Komprimiert"
+image_low_dpi = "Geringe Auflösung bei dieser Grösse: Das Bild kann im Druck unscharf wirken."
 underline = "Unterstrichen"
 list_bullets = "Aufzählung"
 list_numbers = "Nummerierte Liste"

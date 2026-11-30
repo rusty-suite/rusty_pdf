@@ -126,8 +126,21 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
                 changed |= color_button(ui, color, true);
             });
         }
-        Overlay::Image { image, keep_ratio, .. } => {
-            label(ui, &format!("{} × {} px", image.rgba.width(), image.rgba.height()));
+        Overlay::Image { image, keep_ratio, compress, rect } => {
+            // Résolution réelle à la taille posée : la qualité se juge ici.
+            let dpi = image.dpi_at(rect.w).round();
+            label(ui, &format!("{} × {} px · {dpi} ppp", image.rgba.width(), image.rgba.height()));
+            if dpi < 150.0 {
+                label(ui, &lang.t("props.image_low_dpi"));
+            }
+            let options = [lang.t("props.image_original"), lang.t("props.image_compressed")];
+            let mut q = usize::from(*compress);
+            ui_kit::setting_row(ui, &lang.t("props.image_quality"), Some(&lang.t("props.image_quality_help")), |ui| {
+                if ui_kit::select(ui, "image_quality", &mut q, &options) {
+                    *compress = q == 1;
+                    changed = true;
+                }
+            });
             if ui.checkbox(keep_ratio, Text::Label.rich(lang.t("props.keep_ratio"))).on_hover_text(lang.t("props.keep_ratio_help")).changed() {
                 changed = true;
             }
