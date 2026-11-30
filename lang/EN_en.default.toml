@@ -102,6 +102,8 @@ next = "Next result"
 none = "Not found"
 
 [props]
+apply_format_help = "The page shown takes this format; its content is shrunk or enlarged and centred."
+apply_format_all = "Apply to all pages"
 image_dpi = "Resolution"
 image_dpi_help = "At the printed size of the image: 72–96 dpi for the screen, 150 dpi for everyday printing, 300 dpi for high-quality printing. An image is never enlarged."
 image_dpi_value = "{dpi} dpi"
