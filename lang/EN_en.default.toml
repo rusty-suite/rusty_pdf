@@ -12,6 +12,7 @@ convert = "Convert"
 stamp = "Recursive annotation"
 
 [toolbar]
+new_window = "New window (Ctrl+Shift+N)"
 open = "Open (Ctrl+O)"
 new = "New blank document (Ctrl+N)"
 save = "Save"
@@ -397,3 +398,6 @@ prompt_text = "Do you want Rusty PDF to open your PDF files?"
 prompt_yes = "Yes"
 prompt_later = "Later"
 prompt_never = "Don't ask again"
+
+[window]
+failed = "Could not open a new window"

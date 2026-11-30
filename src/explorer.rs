@@ -14,6 +14,21 @@ use std::path::PathBuf;
 /// Argument de ligne de commande : convertir les fichiers en PDF, à côté de chacun.
 pub const CONVERT_ARG: &str = "--convert";
 
+/// Argument de ligne de commande : fenêtre indépendante (un document de plus ouvert à côté
+/// des autres) ; elle ne passe pas par l'instance unique.
+pub const NEW_WINDOW_ARG: &str = "--new-window";
+
+/// Ouvre une nouvelle fenêtre de Rusty PDF, vide ou avec `file`.
+pub fn spawn_window(file: Option<&std::path::Path>) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(NEW_WINDOW_ARG);
+    if let Some(f) = file {
+        cmd.arg(f);
+    }
+    cmd.spawn().map(|_| ())
+}
+
 /// Ce que demande la ligne de commande (ou un second lancement transmis).
 #[derive(Debug, Default, PartialEq)]
 pub struct Request {

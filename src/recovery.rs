@@ -19,6 +19,10 @@ pub const INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 10..=600;
 pub struct Entry {
     #[serde(skip)]
     pub id: String,
+    /// Processus (fenêtre) qui écrit la copie : tant qu'il tourne, la copie n'est pas
+    /// proposée par une autre fenêtre. 0 = copie d'une version précédente.
+    #[serde(default)]
+    pub pid: u32,
     /// Fichier d'origine (`None` pour un nouveau document).
     pub original: Option<PathBuf>,
     /// Nom affiché du document.
@@ -90,14 +94,52 @@ pub fn list(work_dir: &Path) -> Vec<Entry> {
     entries
 }
 
+/// Copies à proposer : celles dont la fenêtre n'est plus ouverte (fermée, plantée).
+pub fn list_orphans(work_dir: &Path) -> Vec<Entry> {
+    let me = std::process::id();
+    list(work_dir).into_iter().filter(|e| e.pid == 0 || e.pid == me || !process_alive(e.pid)).collect()
+}
+
+/// true si le processus `pid` tourne encore.
+pub fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn copies_of_open_windows_are_not_offered() {
+        let d = tempfile::tempdir().unwrap();
+        let mine = Entry { id: String::new(), pid: std::process::id(), original: None, title: "a".into(), saved_at: String::new() };
+        write(d.path(), &new_id(), &mine, b"%PDF-a").unwrap();
+        // Processus inexistant (copie orpheline) : proposée.
+        let orphan = Entry { pid: u32::MAX - 7, title: "b".into(), ..mine.clone() };
+        write(d.path(), &new_id(), &orphan, b"%PDF-b").unwrap();
+        assert!(process_alive(std::process::id()));
+        assert!(!process_alive(u32::MAX - 7));
+        assert_eq!(list_orphans(d.path()).len(), 2);
+    }
+
+    #[test]
     fn write_list_remove() {
         let d = tempfile::tempdir().unwrap();
-        let e = Entry { id: String::new(), original: Some(PathBuf::from("contrat.pdf")), title: "contrat.pdf".into(), saved_at: "30.11.2026 09:41".into() };
+        let e = Entry { id: String::new(), pid: 0, original: Some(PathBuf::from("contrat.pdf")), title: "contrat.pdf".into(), saved_at: "30.11.2026 09:41".into() };
         let (a, b) = ("100-1".to_string(), "200-1".to_string());
         write(d.path(), &a, &e, b"%PDF-a").unwrap();
         write(d.path(), &b, &Entry { title: "autre".into(), ..e.clone() }, b"%PDF-b").unwrap();

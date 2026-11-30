@@ -98,6 +98,7 @@ pub enum ToolbarAction {
     None,
     Open,
     New,
+    NewWindow,
     Save,
     SaveAs,
     Print,
@@ -134,6 +135,9 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
     if ui_kit::icon_button(ui, icons::OPEN, &l.t("toolbar.open")).clicked() {
         a = ToolbarAction::Open;
     }
+    if ui_kit::icon_button(ui, ui_kit::icons::phosphor::APP_WINDOW, &l.t("toolbar.new_window")).clicked() {
+        a = ToolbarAction::NewWindow;
+    }
     a
 }
 
@@ -142,6 +146,7 @@ pub fn run_toolbar(app: &mut App, a: ToolbarAction) {
         ToolbarAction::None => {}
         ToolbarAction::Open => app.browse_open(),
         ToolbarAction::New => app.new_document(),
+        ToolbarAction::NewWindow => app.new_window(),
         ToolbarAction::Save => app.save_document(false, None),
         ToolbarAction::SaveAs => app.save_document(true, None),
         ToolbarAction::Print => app.print.open_for_document(app.doc.is_some()),

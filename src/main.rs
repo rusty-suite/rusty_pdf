@@ -42,9 +42,15 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let request = explorer::parse_args(&args);
     let forwarded = explorer::forward_args(&request);
-    let args_rx = match instance::start(app::APP_ID, &forwarded) {
-        instance::Instance::Primary(rx) => rx,
-        instance::Instance::Secondary => return Ok(()),
+    // Fenêtre supplémentaire : indépendante de l'instance unique (qui reste la fenêtre
+    // principale et reçoit les fichiers ouverts depuis l'explorateur).
+    let args_rx = if args.iter().any(|a| a == explorer::NEW_WINDOW_ARG) {
+        std::sync::mpsc::channel().1
+    } else {
+        match instance::start(app::APP_ID, &forwarded) {
+            instance::Instance::Primary(rx) => rx,
+            instance::Instance::Secondary => return Ok(()),
+        }
     };
     update::mark_healthy_later(work_dir.clone());
 
