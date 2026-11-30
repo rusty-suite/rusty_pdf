@@ -5,7 +5,10 @@ use super::viewer::Tool;
 use super::{color_button, family_select, icons, pages_label, toggle_icon};
 use crate::app::App;
 use crate::lang::Lang;
-use crate::model::{Align, Color, Overlay, PageRef, Stroke, TextStyle};
+use crate::model::{Align, Color, Compression, ImageData, Overlay, PageRef, Stroke, TextStyle};
+use std::collections::HashMap;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use crate::paper::{mm_to_pt, pt_to_mm, Paper};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
 
@@ -20,6 +23,105 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return defaults(app, ui);
     }
     page_panel(app, ui);
+}
+
+/// Taille d'une image compressée dans le PDF, calculée dans un fil séparé (réduire puis
+/// encoder une photo prend jusqu'à une seconde) et gardée en cache.
+#[derive(Default)]
+pub struct SizeEstimates {
+    cache: HashMap<EstimateKey, Option<usize>>,
+    pending: Option<(EstimateKey, Receiver<Option<usize>>)>,
+}
+
+/// Image, taille imprimée (dixièmes de point) et réglage.
+type EstimateKey = (u64, i32, i32, Compression);
+
+impl SizeEstimates {
+    /// Taille connue (Some(None) = image transparente gardée sans perte), sinon lance le
+    /// calcul et renvoie None.
+    fn get(&mut self, image: &Arc<ImageData>, w: f32, h: f32, c: Compression) -> Option<Option<usize>> {
+        let key = (image.uid, (w * 10.0) as i32, (h * 10.0) as i32, c);
+        if let Some((k, rx)) = &self.pending {
+            if let Ok(size) = rx.try_recv() {
+                self.cache.insert(*k, size);
+                self.pending = None;
+            }
+        }
+        if let Some(v) = self.cache.get(&key) {
+            return Some(*v);
+        }
+        if self.pending.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let img = image.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(img.compressed_jpeg(w, h, c).map(|b| b.len()));
+            });
+            self.pending = Some((key, rx));
+        }
+        None
+    }
+}
+
+/// Taille lisible (« 1,4 Mo »).
+fn size_text(lang: &Lang, bytes: usize) -> String {
+    let b = bytes as f64;
+    if b >= 1024.0 * 1024.0 {
+        lang.tf("props.size_mb", &[("value", &format!("{:.1}", b / 1024.0 / 1024.0))])
+    } else {
+        lang.tf("props.size_kb", &[("value", &format!("{:.0}", (b / 1024.0).max(1.0)))])
+    }
+}
+
+/// Réglages d'image : originale ou compressée (résolution, qualité), tailles, et
+/// application à toutes les images. Renvoie (modifié, appliquer à toutes).
+fn image_quality(app: &mut App, ui: &mut egui::Ui, image: &Arc<ImageData>, rect: crate::geometry::Rect, compression: &mut Option<Compression>) -> (bool, bool) {
+    let lang = app.lang.clone();
+    let (mut changed, mut apply_all) = (false, false);
+    let options = [lang.t("props.image_original"), lang.t("props.image_compressed")];
+    let mut q = usize::from(compression.is_some());
+    ui_kit::setting_row(ui, &lang.t("props.image_quality"), Some(&lang.t("props.image_quality_help")), |ui| {
+        if ui_kit::select(ui, "image_quality", &mut q, &options) {
+            *compression = (q == 1).then(Compression::default);
+            changed = true;
+        }
+    });
+    label(ui, &lang.tf("props.image_size_original", &[("size", &size_text(&lang, image.encoded.len()))]));
+    if let Some(c) = compression.as_mut() {
+        // Résolution : choix courants ou valeur libre.
+        let mut labels: Vec<String> = Compression::DPI_CHOICES.iter().map(|d| lang.tf("props.image_dpi_value", &[("dpi", &d.to_string())])).collect();
+        labels.push(lang.t("props.image_dpi_custom"));
+        let mut i = Compression::DPI_CHOICES.iter().position(|d| *d == c.dpi).unwrap_or(Compression::DPI_CHOICES.len());
+        ui_kit::setting_row(ui, &lang.t("props.image_dpi"), Some(&lang.t("props.image_dpi_help")), |ui| {
+            if ui_kit::select(ui, "image_dpi", &mut i, &labels) {
+                if let Some(d) = Compression::DPI_CHOICES.get(i) {
+                    c.dpi = *d;
+                }
+                changed = true;
+            }
+        });
+        if !Compression::DPI_CHOICES.contains(&c.dpi) || i == Compression::DPI_CHOICES.len() {
+            changed |= ui.add(egui::DragValue::new(&mut c.dpi).range(Compression::DPI_RANGE).suffix(" ppp")).changed();
+        }
+        ui_kit::setting_row(ui, &lang.t("props.image_jpeg_quality"), Some(&lang.t("props.image_jpeg_quality_help")), |ui| {
+            changed |= ui.add(egui::Slider::new(&mut c.quality, Compression::QUALITY_RANGE).suffix(" %")).changed();
+        });
+        // Taille obtenue, calculée en arrière-plan.
+        match app.viewer.size_estimates.get(image, rect.w, rect.h, *c) {
+            Some(Some(bytes)) => label(ui, &lang.tf("props.image_size_estimate", &[("size", &size_text(&lang, bytes))])),
+            Some(None) => label(ui, &lang.t("props.image_alpha_lossless")),
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    label(ui, &lang.t("props.image_size_computing"));
+                });
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    if ui_kit::button(ui, &lang.t("props.image_apply_all"), ButtonKind::Secondary).on_hover_text(lang.t("props.image_apply_all_help")).clicked() {
+        apply_all = true;
+    }
+    (changed, apply_all)
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -96,6 +198,8 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
     };
     let mut changed = false;
     let mut action = None;
+    // « Appliquer à toutes les images » : réglage à recopier (après la mise à jour de l'élément).
+    let mut apply_all_images: Option<Option<Compression>> = None;
     heading(ui, &lang.t(o.key()));
     match &mut o {
         Overlay::Text { .. } => {
@@ -126,21 +230,18 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
                 changed |= color_button(ui, color, true);
             });
         }
-        Overlay::Image { image, keep_ratio, compress, rect } => {
+        Overlay::Image { image, keep_ratio, compression, rect } => {
             // Résolution réelle à la taille posée : la qualité se juge ici.
             let dpi = image.dpi_at(rect.w).round();
             label(ui, &format!("{} × {} px · {dpi} ppp", image.rgba.width(), image.rgba.height()));
             if dpi < 150.0 {
                 label(ui, &lang.t("props.image_low_dpi"));
             }
-            let options = [lang.t("props.image_original"), lang.t("props.image_compressed")];
-            let mut q = usize::from(*compress);
-            ui_kit::setting_row(ui, &lang.t("props.image_quality"), Some(&lang.t("props.image_quality_help")), |ui| {
-                if ui_kit::select(ui, "image_quality", &mut q, &options) {
-                    *compress = q == 1;
-                    changed = true;
-                }
-            });
+            let (c, all) = image_quality(app, ui, image, *rect, compression);
+            changed |= c;
+            if all {
+                apply_all_images = Some(*compression);
+            }
             if ui.checkbox(keep_ratio, Text::Label.rich(lang.t("props.keep_ratio"))).on_hover_text(lang.t("props.keep_ratio_help")).changed() {
                 changed = true;
             }
@@ -225,6 +326,20 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
             _ => Some((pg, oi)),
         };
         app.viewer.select(sel);
+    }
+    if let Some(setting) = apply_all_images {
+        if let Some(doc) = app.doc.as_mut() {
+            let mut n = 0;
+            for page in &mut doc.edit().pages {
+                for o in &mut page.overlays {
+                    if let Overlay::Image { compression, .. } = o {
+                        *compression = setting;
+                        n += 1;
+                    }
+                }
+            }
+            app.toasts.push(rusty_ui::Tone::Success, app.lang.tf("props.image_applied_all", &[("n", &n.to_string())]), String::new());
+        }
     }
     true
 }

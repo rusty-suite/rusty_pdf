@@ -117,7 +117,7 @@ pub fn write_images(pdfium: &'static Pdfium, paths: &[std::path::PathBuf], o: &C
         };
         let page = out.pages_mut().create_page_at_end(paper(page_size.0, page_size.1)).map_err(err)?;
         let mut canvas = Canvas::new(&mut out, page, &mut fonts, Rotation::R0, (0.0, 0.0));
-        canvas.image(rect, &img, false).map_err(err)?;
+        canvas.image(rect, &img, None).map_err(err)?;
         canvas.finish().map_err(err)?;
     }
     Ok(out)

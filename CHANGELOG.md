@@ -9,6 +9,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Ajouté
+- Compression réglable de chaque image (panneau des propriétés) : résolution à la taille
+  imprimée (72, 96, 150, 200, 300 ppp ou valeur libre de 36 à 1200) et qualité JPEG (30 à
+  95 %). Taille du fichier d'origine et taille estimée dans le PDF, calculée en arrière-plan.
+- « Appliquer à toutes les images » : même réglage de qualité pour toutes les images du
+  document, en une étape d'annulation.
+
+### Ajouté
 - Glisser-déposer d'images sur la page en cours d'édition : la page visée s'encadre
   pendant le survol, l'image est posée au point de dépôt puis sélectionnée (déplacer,
   redimensionner). Plusieurs images à la fois, en cascade, une seule étape d'annulation.
