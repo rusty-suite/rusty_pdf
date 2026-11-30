@@ -26,17 +26,8 @@ pub enum Anchor {
     BottomRight,
 }
 
-pub const ANCHORS: [Anchor; 9] = [
-    Anchor::TopLeft,
-    Anchor::TopCenter,
-    Anchor::TopRight,
-    Anchor::MiddleLeft,
-    Anchor::Center,
-    Anchor::MiddleRight,
-    Anchor::BottomLeft,
-    Anchor::BottomCenter,
-    Anchor::BottomRight,
-];
+pub const ANCHORS: [Anchor; 9] =
+    [Anchor::TopLeft, Anchor::TopCenter, Anchor::TopRight, Anchor::MiddleLeft, Anchor::Center, Anchor::MiddleRight, Anchor::BottomLeft, Anchor::BottomCenter, Anchor::BottomRight];
 
 /// Pages qui reçoivent le texte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

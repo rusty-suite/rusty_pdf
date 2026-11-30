@@ -54,14 +54,12 @@ impl Thumbs {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
         // En attendant : la plus proche des versions déjà rendues de cette page.
-        self.pages
-            .iter_mut()
-            .filter(|(k, _)| k.src == src && k.index == index && k.rotation == rotation)
-            .min_by_key(|(k, _)| k.width.abs_diff(key.width))
-            .map(|(_, (tex, used))| {
+        self.pages.iter_mut().filter(|(k, _)| k.src == src && k.index == index && k.rotation == rotation).min_by_key(|(k, _)| k.width.abs_diff(key.width)).map(
+            |(_, (tex, used))| {
                 *used = frame;
                 tex.clone()
-            })
+            },
+        )
     }
 
     /// Texture d'une image insérée (créée une fois).
@@ -78,27 +76,34 @@ impl Thumbs {
     /// À appeler une fois par image : récupère les rendus terminés, libère la mémoire.
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.frame += 1;
-        let done: Vec<Key> = self.pending.iter().filter_map(|(k, rx)| rx.try_recv().ok().map(|r| (k, r))).map(|(k, r)| {
-            match r {
-                Ok(rendered) => {
-                    let bytes = rendered.image.pixels.len() * 4;
-                    let tex = ctx.load_texture(format!("page-{}-{}-{}", k.src, k.index, k.width), rendered.image, egui::TextureOptions::LINEAR);
-                    self.bytes += bytes;
-                    self.pages.insert(*k, (tex, self.frame));
+        let done: Vec<Key> = self
+            .pending
+            .iter()
+            .filter_map(|(k, rx)| rx.try_recv().ok().map(|r| (k, r)))
+            .map(|(k, r)| {
+                match r {
+                    Ok(rendered) => {
+                        let bytes = rendered.image.pixels.len() * 4;
+                        let tex = ctx.load_texture(format!("page-{}-{}-{}", k.src, k.index, k.width), rendered.image, egui::TextureOptions::LINEAR);
+                        self.bytes += bytes;
+                        self.pages.insert(*k, (tex, self.frame));
+                    }
+                    Err(_) => {
+                        self.failed.insert(*k);
+                    }
                 }
-                Err(_) => {
-                    self.failed.insert(*k);
-                }
-            }
-            *k
-        }).collect();
+                *k
+            })
+            .collect();
         for k in done {
             self.pending.remove(&k);
         }
         // Rendus abandonnés (canal fermé) : retirés pour pouvoir être redemandés.
         self.pending.retain(|_, rx| !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
         while self.bytes > BUDGET {
-            let Some(oldest) = self.pages.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| *k) else { break };
+            let Some(oldest) = self.pages.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| *k) else {
+                break;
+            };
             if let Some((tex, _)) = self.pages.remove(&oldest) {
                 let [w, h] = tex.size();
                 self.bytes = self.bytes.saturating_sub(w * h * 4);

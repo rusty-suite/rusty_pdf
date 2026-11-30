@@ -63,7 +63,11 @@ fn compose_reorders_rotates_resizes_and_draws() {
     resized.size = Some(Paper::A4.size_pt(Orientation::Landscape));
     project.pages.push(resized);
     project.pages.push(PageRef::blank(Paper::A6.size_pt(Orientation::Portrait)));
-    project.pages[0].overlays.push(Overlay::Text { rect: Rect::new(50.0, 50.0, 200.0, 40.0), text: "Ajouté ici".into(), style: TextStyle::default() });
+    let style = TextStyle::default();
+    let mut text = crate::richtext::RichText::plain("Ajouté ici ", style.into(), crate::model::Align::Left);
+    let end = text.end();
+    text.insert(end, "en gras", crate::richtext::RunStyle { font: crate::fonts::FontKey::new(crate::fonts::Family::Sans, true, false), underline: true, ..style.into() });
+    project.pages[0].overlays.push(Overlay::Text { rect: Rect::new(50.0, 50.0, 200.0, 40.0), text });
     project.pages[1].overlays.push(Overlay::Line { a: (10.0, 10.0), b: (100.0, 100.0), stroke: Stroke::default() });
     let out = dir.path().join("sortie.pdf");
     wait(e.save(project, out.clone())).unwrap();
@@ -77,6 +81,8 @@ fn compose_reorders_rotates_resizes_and_draws() {
     assert!((info.pages[2].0 - a4l.0).abs() < 1.0 && (info.pages[2].1 - a4l.1).abs() < 1.0);
     let hits = wait(e.search(info.id, "Ajouté".into())).unwrap();
     assert_eq!(hits.len(), 1);
+    // Morceau en gras d'une zone de texte riche : écrit lui aussi.
+    assert_eq!(wait(e.search(info.id, "gras".into())).unwrap().len(), 1);
     assert_eq!(hits[0].index, 0);
     // Position : en haut à gauche de la page (fractions de la page vue).
     let r = hits[0].rects[0];
@@ -135,7 +141,9 @@ fn password_is_reported() {
 #[test]
 #[ignore]
 fn write_sample() {
-    let Ok(out) = std::env::var("RUSTY_PDF_SAMPLE") else { return };
+    let Ok(out) = std::env::var("RUSTY_PDF_SAMPLE") else {
+        return;
+    };
     let (e, dir) = engine();
     let text = format!("# Exemple\n\n{}", "Texte d'exemple pour essayer la recherche, le surlignage et les annotations. ".repeat(80));
     let a = wait(e.open_bytes("a".into(), None, md_pdf(&e, dir.path(), &text, Paper::A4))).unwrap();
@@ -147,4 +155,30 @@ fn write_sample() {
     landscape.size = Some(Paper::A4.size_pt(Orientation::Landscape));
     project.pages.push(landscape);
     wait(e.save(project, PathBuf::from(out))).unwrap();
+}
+
+#[test]
+fn imported_font_is_embedded() {
+    let (e, dir) = engine();
+    // Police « importée » : copie d'une Liberation, comme le ferait l'utilisateur.
+    let src = dir.path().join("Importee.ttf");
+    // Famille différente de celle du test de fonts.rs : le registre est commun aux tests.
+    std::fs::write(&src, crate::fonts::FontKey::new(crate::fonts::Family::Mono, true, false).data()).unwrap();
+    let name = crate::fonts::import(dir.path(), &src).unwrap();
+    assert_eq!(name, "Liberation Mono");
+    let family = crate::fonts::families()
+        .into_iter()
+        .find(|f| matches!(f, crate::fonts::Family::Custom(id) if crate::fonts::custom_name(*id).as_deref() == Some("Liberation Mono")))
+        .unwrap();
+    let style = crate::richtext::RunStyle { font: crate::fonts::FontKey::new(family, false, false), size: 14.0, color: crate::model::Color::BLACK, underline: false };
+    let mut project = Project::default();
+    project.pages.push(PageRef::blank(Paper::A5.size_pt(Orientation::Portrait)));
+    let text = crate::richtext::RichText::plain("Texte importé", style, crate::model::Align::Left);
+    project.pages[0].overlays.push(Overlay::Text { rect: Rect::new(30.0, 30.0, 300.0, 20.0), text });
+    let out = dir.path().join("police.pdf");
+    wait(e.save(project, out.clone())).unwrap();
+    let info = wait(e.open_file(&out, None)).unwrap();
+    assert_eq!(wait(e.search(info.id, "importé".into())).unwrap().len(), 1);
+    // Police intégrée au fichier : plus lourd qu'un PDF en police standard.
+    assert!(std::fs::metadata(&out).unwrap().len() > 50_000);
 }

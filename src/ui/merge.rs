@@ -168,6 +168,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         app.start_save(project, path, SaveKind::Copy);
                     }
                 }
+                PageAction::Split => {}
                 other => {
                     pages::apply(&other, &mut app.merge.project, &mut app.merge.history, &mut app.merge.grid);
                 }
@@ -201,7 +202,8 @@ fn move_file(app: &mut App, pos: usize, dir: i32) {
     let m = &mut app.merge;
     let order = file_order(&m.project, &m.owned);
     let id = order[pos];
-    let uids_of = |project: &Project, src: SourceId| -> Vec<u64> { project.pages.iter().filter(|p| matches!(p.source, PageSource::Pdf { src: s, .. } if s == src)).map(|p| p.uid).collect() };
+    let uids_of =
+        |project: &Project, src: SourceId| -> Vec<u64> { project.pages.iter().filter(|p| matches!(p.source, PageSource::Pdf { src: s, .. } if s == src)).map(|p| p.uid).collect() };
     m.history.record(&m.project);
     match dir {
         0 => {

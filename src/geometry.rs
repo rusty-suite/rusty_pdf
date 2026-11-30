@@ -181,9 +181,120 @@ impl Rect {
     }
 }
 
+/// Poignée de redimensionnement : quatre coins et quatre milieux de côté.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handle {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+pub const HANDLES: [Handle; 8] = [Handle::TopLeft, Handle::Top, Handle::TopRight, Handle::Right, Handle::BottomRight, Handle::Bottom, Handle::BottomLeft, Handle::Left];
+
+impl Handle {
+    /// Position relative dans le rectangle (0 = gauche / haut, 1 = droite / bas).
+    pub fn anchor(self) -> (f32, f32) {
+        match self {
+            Handle::TopLeft => (0.0, 0.0),
+            Handle::Top => (0.5, 0.0),
+            Handle::TopRight => (1.0, 0.0),
+            Handle::Right => (1.0, 0.5),
+            Handle::BottomRight => (1.0, 1.0),
+            Handle::Bottom => (0.5, 1.0),
+            Handle::BottomLeft => (0.0, 1.0),
+            Handle::Left => (0.0, 0.5),
+        }
+    }
+
+    /// Bouge-t-elle le bord gauche / droit / haut / bas ?
+    fn moves(self) -> (bool, bool, bool, bool) {
+        let (ax, ay) = self.anchor();
+        (ax == 0.0, ax == 1.0, ay == 0.0, ay == 1.0)
+    }
+}
+
+/// Nouveau rectangle quand on tire la poignée `handle` jusqu'au point `p`.
+///
+/// Le bord opposé reste fixe. `keep_ratio` garde les proportions de départ : pour un coin,
+/// le côté le plus agrandi l'emporte ; pour un milieu de côté, l'autre dimension suit et
+/// reste centrée. Taille minimale `min` (points).
+pub fn resize_rect(orig: Rect, handle: Handle, p: (f32, f32), keep_ratio: bool, min: f32) -> Rect {
+    let (ml, mr, mt, mb) = handle.moves();
+    let (mut x0, mut y0, mut x1, mut y1) = (orig.x, orig.y, orig.right(), orig.bottom());
+    if ml {
+        x0 = p.0.min(x1 - min);
+    }
+    if mr {
+        x1 = p.0.max(x0 + min);
+    }
+    if mt {
+        y0 = p.1.min(y1 - min);
+    }
+    if mb {
+        y1 = p.1.max(y0 + min);
+    }
+    let mut r = Rect::from_corners((x0, y0), (x1, y1));
+    if !keep_ratio || orig.w <= 0.0 || orig.h <= 0.0 {
+        return r;
+    }
+    let horizontal = ml || mr;
+    let vertical = mt || mb;
+    let scale = match (horizontal, vertical) {
+        (true, true) => (r.w / orig.w).max(r.h / orig.h),
+        (true, false) => r.w / orig.w,
+        _ => r.h / orig.h,
+    }
+    .max(min / orig.w.min(orig.h));
+    let (w, h) = (orig.w * scale, orig.h * scale);
+    // Position : le bord fixe reste en place ; une dimension non tirée reste centrée.
+    r.x = if ml {
+        orig.right() - w
+    } else if mr {
+        orig.x
+    } else {
+        orig.x + (orig.w - w) / 2.0
+    };
+    r.y = if mt {
+        orig.bottom() - h
+    } else if mb {
+        orig.y
+    } else {
+        orig.y + (orig.h - h) / 2.0
+    };
+    r.w = w;
+    r.h = h;
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_free_and_with_ratio() {
+        let o = Rect::new(10.0, 10.0, 100.0, 50.0);
+        // Coin bas-droite, libre : suit le pointeur.
+        assert_eq!(resize_rect(o, Handle::BottomRight, (210.0, 70.0), false, 4.0), Rect::new(10.0, 10.0, 200.0, 60.0));
+        // Même geste, proportions gardées : le plus grand agrandissement l'emporte (× 2).
+        assert_eq!(resize_rect(o, Handle::BottomRight, (210.0, 70.0), true, 4.0), Rect::new(10.0, 10.0, 200.0, 100.0));
+        // Coin haut-gauche : le coin bas-droite reste fixe.
+        let r = resize_rect(o, Handle::TopLeft, (60.0, 0.0), true, 4.0);
+        assert_eq!((r.right(), r.bottom()), (110.0, 60.0));
+        assert!((r.w / r.h - 2.0).abs() < 0.001);
+        // Côté droit, libre : seule la largeur change.
+        assert_eq!(resize_rect(o, Handle::Right, (60.0, 999.0), false, 4.0), Rect::new(10.0, 10.0, 50.0, 50.0));
+        // Côté droit, proportions gardées : la hauteur suit, centrée.
+        let r = resize_rect(o, Handle::Right, (210.0, 0.0), true, 4.0);
+        assert_eq!((r.w, r.h, r.y), (200.0, 100.0, -15.0));
+        // Jamais plus petit que la taille minimale, même en tirant au-delà du bord opposé.
+        let r = resize_rect(o, Handle::Left, (500.0, 0.0), false, 4.0);
+        assert_eq!((r.w, r.right()), (4.0, 110.0));
+    }
 
     fn close(a: (f32, f32), b: (f32, f32)) -> bool {
         (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01

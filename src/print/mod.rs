@@ -41,7 +41,9 @@ impl Default for PrintOptions {
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    Done { pages: usize },
+    Done {
+        pages: usize,
+    },
     /// Boîte d'impression fermée sans imprimer (Windows ; CUPS n'a pas de boîte à fermer).
     #[cfg_attr(not(windows), allow(dead_code))]
     Cancelled,
@@ -98,7 +100,9 @@ pub fn printers() -> Vec<String> {
     if cfg!(windows) {
         return vec![];
     }
-    let Ok(out) = std::process::Command::new("lpstat").arg("-e").output() else { return vec![] };
+    let Ok(out) = std::process::Command::new("lpstat").arg("-e").output() else {
+        return vec![];
+    };
     String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 

@@ -78,7 +78,17 @@ fn source_color(page: &PageRef) -> Option<Color32> {
 
 /// Grille de pages. `color_sources` : liseré de couleur par fichier (fusion).
 #[allow(clippy::too_many_arguments)]
-pub fn grid(ui: &mut egui::Ui, id: &str, project: &mut Project, history: &mut History, state: &mut PagesState, sources: &[SourceInfo], thumbs: &mut Thumbs, engine: &Engine, color_sources: bool) -> GridEvent {
+pub fn grid(
+    ui: &mut egui::Ui,
+    id: &str,
+    project: &mut Project,
+    history: &mut History,
+    state: &mut PagesState,
+    sources: &[SourceInfo],
+    thumbs: &mut Thumbs,
+    engine: &Engine,
+    color_sources: bool,
+) -> GridEvent {
     let mut event = GridEvent::None;
     let cell = Vec2::new(state.thumb + 16.0, state.thumb + 34.0);
     let avail = ui.available_width();
@@ -223,6 +233,7 @@ pub enum PageAction {
     Extract,
     Resize,
     Original,
+    Split,
 }
 
 /// Barre d'actions sur les pages sélectionnées.
@@ -250,6 +261,9 @@ pub fn actions_bar(ui: &mut egui::Ui, lang: &Lang, state: &mut PagesState, has_s
                 a = Some(PageAction::Extract);
             }
         });
+        if allow_insert && ui_kit::icon_button(ui, icons::SPLIT, &lang.t("split.title")).clicked() {
+            a = Some(PageAction::Split);
+        }
         ui.separator();
         if ui_kit::icon_button(ui, icons::BLANK, &lang.t("pages.insert_blank")).clicked() {
             a = Some(PageAction::Blank);
@@ -344,7 +358,7 @@ pub fn apply(action: &PageAction, project: &mut Project, history: &mut History, 
             }
             true
         }
-        PageAction::InsertPdf | PageAction::Extract => false,
+        PageAction::InsertPdf | PageAction::Extract | PageAction::Split => false,
     }
 }
 
@@ -364,13 +378,23 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         let total = doc.project.pages.len();
         ui.label(Text::Body.rich(lang.t("pages.intro")).color(tk::TEXT_SECONDARY));
         let action = actions_bar(ui, &lang, &mut app.pages, n_sel > 0, true);
-        ui.label(Text::Label.rich(if n_sel > 0 { lang.tf("pages.selected", &[("count", &n_sel.to_string()), ("total", &total.to_string())]) } else { pages_label(&lang, total) }).color(tk::TEXT_SECONDARY));
+        ui.label(
+            Text::Label
+                .rich(if n_sel > 0 { lang.tf("pages.selected", &[("count", &n_sel.to_string()), ("total", &total.to_string())]) } else { pages_label(&lang, total) })
+                .color(tk::TEXT_SECONDARY),
+        );
         if let Some(a) = action {
             match a {
                 PageAction::InsertPdf => {
                     let doc = app.doc.as_ref().unwrap();
                     let at = app.pages.indices(&doc.project).last().map(|i| i + 1).unwrap_or(doc.project.pages.len());
                     app.browse_insert(at);
+                }
+                PageAction::Split => {
+                    let doc = app.doc.as_ref().unwrap();
+                    let title = doc.title(&lang);
+                    let path = doc.project.path.clone();
+                    app.split.open_for(path.as_deref(), &title, n_sel > 0);
                 }
                 PageAction::Extract => {
                     let project = extract(&app.doc.as_ref().unwrap().project, &app.pages);
@@ -402,7 +426,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !ctx.wants_keyboard_input() {
         let (del, all) = ctx.input(|i| (i.key_pressed(egui::Key::Delete), i.modifiers.command && i.key_pressed(egui::Key::A)));
         if let Some(doc) = app.doc.as_mut() {
-            let a = if del { Some(PageAction::Delete) } else if all { Some(PageAction::SelectAll) } else { None };
+            let a = if del {
+                Some(PageAction::Delete)
+            } else if all {
+                Some(PageAction::SelectAll)
+            } else {
+                None
+            };
             if let Some(a) = a {
                 if apply(&a, &mut doc.project, &mut doc.history, &mut app.pages) {
                     doc.dirty = true;

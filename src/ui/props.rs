@@ -5,7 +5,7 @@ use super::viewer::Tool;
 use super::{color_button, family_select, icons, pages_label, toggle_icon};
 use crate::app::App;
 use crate::lang::Lang;
-use crate::model::{self, Align, Color, Overlay, PageRef, Stroke, TextStyle};
+use crate::model::{Align, Color, Overlay, PageRef, Stroke, TextStyle};
 use crate::paper::{mm_to_pt, pt_to_mm, Paper};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
 
@@ -48,7 +48,11 @@ fn text_style(ui: &mut egui::Ui, lang: &Lang, id: &str, style: &mut TextStyle) -
         changed |= color_button(ui, &mut style.color, false);
     });
     ui.horizontal(|ui| {
-        for (a, icon, key) in [(Align::Left, icons::ALIGN_LEFT, "props.align_left"), (Align::Center, icons::ALIGN_CENTER, "props.align_center"), (Align::Right, icons::ALIGN_RIGHT, "props.align_right")] {
+        for (a, icon, key) in [
+            (Align::Left, icons::ALIGN_LEFT, "props.align_left"),
+            (Align::Center, icons::ALIGN_CENTER, "props.align_center"),
+            (Align::Right, icons::ALIGN_RIGHT, "props.align_right"),
+        ] {
             if toggle_icon(ui, style.align == a, icon, &lang.t(key)).clicked() {
                 style.align = a;
                 changed = true;
@@ -87,22 +91,21 @@ fn optional_color(ui: &mut egui::Ui, text: &str, value: &mut Option<Color>, defa
 /// Élément sélectionné. Renvoie `false` si la sélection n'existe plus.
 fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool {
     let lang = app.lang.clone();
-    let Some(mut o) = app.doc.as_ref().and_then(|d| d.project.pages.get(pg)).and_then(|p| p.overlays.get(oi)).cloned() else { return false };
+    let Some(mut o) = app.doc.as_ref().and_then(|d| d.project.pages.get(pg)).and_then(|p| p.overlays.get(oi)).cloned() else {
+        return false;
+    };
     let mut changed = false;
     let mut action = None;
     heading(ui, &lang.t(o.key()));
     match &mut o {
-        Overlay::Text { rect, text, style } => {
-            label(ui, &lang.t("props.text"));
-            let edit = ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY));
-            if std::mem::take(&mut app.viewer.focus_text) {
-                edit.request_focus();
-            }
-            changed |= edit.changed();
-            changed |= text_style(ui, &lang, "sel_text", style);
-            if changed {
-                // La hauteur suit le texte ; la largeur reste celle choisie.
-                rect.h = model::text_box_height(text, style, rect.w);
+        Overlay::Text { .. } => {
+            ui.label(Text::Body.rich(lang.t("props.text_help")).color(tk::TEXT_SECONDARY));
+            // Les styles s'appliquent à la sélection en saisie, sinon à toute la zone.
+            super::text_edit::style_bar(app, ui);
+            // La barre a pu modifier le texte : la copie locale est relue.
+            match app.doc.as_ref().and_then(|d| d.project.pages.get(pg)).and_then(|p| p.overlays.get(oi)).cloned() {
+                Some(fresh) => o = fresh,
+                None => return false,
             }
         }
         Overlay::Shape { stroke, fill, .. } => {
@@ -123,8 +126,11 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
                 changed |= color_button(ui, color, true);
             });
         }
-        Overlay::Image { image, .. } => {
+        Overlay::Image { image, keep_ratio, .. } => {
             label(ui, &format!("{} × {} px", image.rgba.width(), image.rgba.height()));
+            if ui.checkbox(keep_ratio, Text::Label.rich(lang.t("props.keep_ratio"))).on_hover_text(lang.t("props.keep_ratio_help")).changed() {
+                changed = true;
+            }
         }
         Overlay::Whiteout { .. } => label(ui, &lang.t("props.whiteout_help")),
     }
@@ -170,7 +176,9 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
             action = Some(Layer::Delete);
         }
     });
-    let Some(doc) = app.doc.as_mut() else { return true };
+    let Some(doc) = app.doc.as_mut() else {
+        return true;
+    };
     if changed {
         // Une seule étape d'annulation par session de modification d'un élément.
         if app.viewer.props_session != Some((pg, oi)) {
