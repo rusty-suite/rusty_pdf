@@ -19,15 +19,28 @@ pub struct Span {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    Heading { level: u8, spans: Vec<Span> },
+    Heading {
+        level: u8,
+        spans: Vec<Span>,
+    },
     Paragraph(Vec<Span>),
     /// `start` = numéro du premier élément d'une liste numérotée.
-    List { start: Option<u64>, items: Vec<ListItem> },
+    List {
+        start: Option<u64>,
+        items: Vec<ListItem>,
+    },
     Code(String),
     Quote(Vec<Block>),
     Rule,
-    Table { align: Vec<Alignment>, head: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
-    Image { path: PathBuf, alt: String },
+    Table {
+        align: Vec<Alignment>,
+        head: Vec<Vec<Span>>,
+        rows: Vec<Vec<Vec<Span>>>,
+    },
+    Image {
+        path: PathBuf,
+        alt: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

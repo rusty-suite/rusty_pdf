@@ -34,7 +34,10 @@ pub enum Paper {
     Legal,
     Tabloid,
     /// Largeur et hauteur en millimètres (portrait : largeur ≤ hauteur conseillé).
-    Custom { w_mm: f32, h_mm: f32 },
+    Custom {
+        w_mm: f32,
+        h_mm: f32,
+    },
 }
 
 /// Formats proposés dans les listes (le format personnalisé est ajouté par l'interface).
@@ -88,11 +91,14 @@ impl Paper {
         let (wm, hm) = (pt_to_mm(w), pt_to_mm(h));
         let orientation = if wm > hm { Orientation::Landscape } else { Orientation::Portrait };
         let (short, long) = (wm.min(hm), wm.max(hm));
-        STANDARD.iter().copied().find(|p| {
-            let (a, b) = p.size_mm();
-            (a - short).abs() <= DETECT_TOLERANCE_MM && (b - long).abs() <= DETECT_TOLERANCE_MM
-        })
-        .map(|p| (p, orientation))
+        STANDARD
+            .iter()
+            .copied()
+            .find(|p| {
+                let (a, b) = p.size_mm();
+                (a - short).abs() <= DETECT_TOLERANCE_MM && (b - long).abs() <= DETECT_TOLERANCE_MM
+            })
+            .map(|p| (p, orientation))
     }
 
     /// Description d'une taille de page : « A4 portrait » ou « 120 × 80 mm ».

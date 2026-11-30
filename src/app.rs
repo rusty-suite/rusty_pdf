@@ -187,6 +187,8 @@ pub enum SaveKind {
     Document,
     /// Copie (extraction de pages, fusion) : le document en cours n'est pas concerné.
     Copy,
+    /// Partie d'une séparation : bilan unique à la fin de la file.
+    Part,
     /// Enregistrer puis poursuivre une action (fermer, quitter…).
     ThenContinue(AfterSaveBox),
 }
@@ -253,6 +255,11 @@ pub struct App {
     pub convert: ui::convert::Convert,
     pub stamp: ui::stamp::Stamp,
     pub print: ui::print::PrintState,
+    pub split: ui::split::SplitDialog,
+    /// Enregistrements en attente (parties d'une séparation), traités un par un.
+    save_queue: Vec<(Project, PathBuf)>,
+    /// Bilan de la file : (enregistrés, échecs, total, dossier).
+    queue_report: (usize, usize, usize, Option<PathBuf>),
     pub opening: Vec<Opening>,
     pub password: Option<PasswordPrompt>,
     pub confirm: Option<Confirm>,
@@ -281,6 +288,8 @@ impl App {
         files: Vec<PathBuf>,
     ) -> Self {
         ui_kit::install(&cc.egui_ctx);
+        // Polices importées par l'utilisateur, avant leur ajout à l'aperçu.
+        crate::fonts::load_imported(&work_dir);
         crate::fonts::install_egui(&cc.egui_ctx);
         let tr = lang.clone();
         ui_kit::set_texts(&cc.egui_ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
@@ -315,6 +324,9 @@ impl App {
             convert: Default::default(),
             stamp: Default::default(),
             print: Default::default(),
+            split: Default::default(),
+            save_queue: vec![],
+            queue_report: (0, 0, 0, None),
             opening: vec![],
             password: None,
             confirm: None,
@@ -469,7 +481,9 @@ impl App {
                 self.add_recent(&path);
             }
             OpenPurpose::Restore => {
-                let Some(entry) = self.restoring.take() else { return };
+                let Some(entry) = self.restoring.take() else {
+                    return;
+                };
                 self.close_document();
                 let mut project = Project { path: entry.original.clone(), ..Project::default() };
                 project.insert_source(&info, None);
@@ -511,7 +525,8 @@ impl App {
 
     /// Libère les sources qui ne servent plus à aucun écran.
     pub fn release(&mut self, ids: Vec<SourceId>) {
-        let keep: Vec<SourceId> = self.doc.iter().flat_map(|d| d.owned.clone()).chain(self.merge.owned.iter().copied()).chain(self.convert.owned()).chain(self.stamp.owned()).collect();
+        let keep: Vec<SourceId> =
+            self.doc.iter().flat_map(|d| d.owned.clone()).chain(self.merge.owned.iter().copied()).chain(self.convert.owned()).chain(self.stamp.owned()).collect();
         for id in ids {
             if !keep.contains(&id) {
                 self.engine.close(id);
@@ -591,7 +606,16 @@ impl App {
     }
 
     pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        self.saving.is_some() || !self.save_queue.is_empty()
+    }
+
+    /// Met des enregistrements en file (séparation) : ils partent l'un après l'autre.
+    pub fn queue_saves(&mut self, jobs: Vec<(Project, PathBuf)>) {
+        self.queue_report.2 += jobs.len();
+        if self.queue_report.3.is_none() {
+            self.queue_report.3 = jobs.first().and_then(|(_, p)| p.parent().map(Path::to_path_buf));
+        }
+        self.save_queue.extend(jobs);
     }
 
     /// Reprend l'action suspendue par la question des modifications.
@@ -668,8 +692,9 @@ impl App {
             let s = self.saving.take().unwrap();
             let name = s.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             match result {
+                Ok(()) if s.kind == SaveKind::Part => self.queue_report.0 += 1,
                 Ok(()) => {
-                    if s.kind != SaveKind::Copy {
+                    if matches!(s.kind, SaveKind::Document | SaveKind::ThenContinue(_)) {
                         if let Some(doc) = self.doc.as_mut() {
                             doc.project.path = Some(s.path.clone());
                             doc.dirty = false;
@@ -685,6 +710,9 @@ impl App {
                     }
                 }
                 Err(e) => {
+                    if s.kind == SaveKind::Part {
+                        self.queue_report.1 += 1;
+                    }
                     let text = match e {
                         EngineError::Failed(m) => m,
                         EngineError::Password => String::new(),
@@ -692,6 +720,20 @@ impl App {
                     self.toasts.push(Tone::Error, self.lang.tf("save.failed", &[("name", &name)]), text);
                     self.logo.finish(false, now);
                 }
+            }
+        }
+        // File d'enregistrements (séparation) : la suivante dès que la précédente est finie.
+        if self.saving.is_none() {
+            if self.save_queue.is_empty() {
+                let (done, failed, total, dir) = std::mem::take(&mut self.queue_report);
+                if total > 0 {
+                    let text = self.lang.tf("split.done_text", &[("count", &done.to_string()), ("folder", &dir.map(|d| d.display().to_string()).unwrap_or_default())]);
+                    self.toasts.push(if failed == 0 { Tone::Success } else { Tone::Warning }, self.lang.t("split.done"), text);
+                    self.logo.finish(failed == 0, now);
+                }
+            } else {
+                let (project, path) = self.save_queue.remove(0);
+                self.start_save(project, path, SaveKind::Part);
             }
         }
         self.poll_autosave(now);
@@ -862,7 +904,9 @@ impl App {
     }
 
     fn start_install(&mut self) {
-        let Some(release) = self.update.clone() else { return };
+        let Some(release) = self.update.clone() else {
+            return;
+        };
         let (dir, ua) = (self.work_dir.clone(), user_agent());
         let checksum_text = self.lang.t("kit.update_checksum");
         let (tx, rx) = mpsc::channel();
@@ -992,7 +1036,9 @@ impl eframe::App for App {
             self.save_settings();
         }
         let title = match (&self.doc, self.section) {
-            (Some(d), Section::Document | Section::Pages) => format!("{} · {}", labels[selected], d.title(&self.lang)),
+            (Some(d), Section::Document | Section::Pages) => {
+                format!("{} · {}", labels[selected], d.title(&self.lang))
+            }
             _ => labels[selected.min(labels.len() - 1)].clone(),
         };
         let mut toolbar = ui::ToolbarAction::None;
@@ -1018,6 +1064,7 @@ impl eframe::App for App {
 
         ui::dialogs::show(self, ctx);
         ui::print::show(self, ctx);
+        ui::split::show(self, ctx);
         self.kit_windows(ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);

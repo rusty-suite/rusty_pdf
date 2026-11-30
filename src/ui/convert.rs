@@ -145,7 +145,9 @@ fn start_run(app: &mut App, target: Target) {
 }
 
 fn poll_run(app: &mut App, now: f64) {
-    let Some(mut run) = app.convert.run.take() else { return };
+    let Some(mut run) = app.convert.run.take() else {
+        return;
+    };
     let options = app.convert.options;
     if run.current.is_none() && !run.queue.is_empty() {
         let f = run.queue.remove(0);
@@ -369,7 +371,9 @@ fn preview(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::banner(ui, Tone::Error, &lang.t("convert.preview_failed"), Some(e));
         return;
     }
-    let Some(info) = app.convert.preview.clone() else { return };
+    let Some(info) = app.convert.preview.clone() else {
+        return;
+    };
     let width = (ui.available_width() - 48.0).clamp(120.0, 700.0);
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("conv_preview").show(ui, |ui| {
         for (i, (w, h)) in info.pages.iter().enumerate() {

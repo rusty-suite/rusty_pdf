@@ -15,6 +15,13 @@ Fait partie de la **Rusty Suite**.
   masquer puis écrire par-dessus) et de tracés à main levée (signature). Chaque élément se
   sélectionne, se déplace, se redimensionne, se duplique, passe devant ou derrière.
   Annuler / rétablir sans limite pratique (Ctrl+Z, Ctrl+Y).
+- **Saisie directe** : on clique et on tape sur la page, comme dans un traitement de texte
+  (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
+  style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,
+  alignement, listes ; un style par mot.
+- **Polices importées** : TrueType (.ttf, .otf à contours TrueType), intégrées aux PDF.
+- **Séparation** : toutes les N pages, une page par fichier, par plages ou avant les pages
+  sélectionnées.
 - **Pages** : grille de miniatures, glisser-déposer pour changer l'ordre, sélection
   multiple (Ctrl+clic, Maj+clic, Ctrl+A), rotation, duplication, suppression, insertion de
   pages vierges ou des pages d'un autre PDF, extraction de la sélection dans un nouveau PDF.

@@ -67,7 +67,9 @@ pub fn remove(work_dir: &Path, id: &str) {
 
 /// Copies présentes, la plus récente d'abord. Une description sans PDF est ignorée.
 pub fn list(work_dir: &Path) -> Vec<Entry> {
-    let Ok(read) = std::fs::read_dir(dir(work_dir)) else { return vec![] };
+    let Ok(read) = std::fs::read_dir(dir(work_dir)) else {
+        return vec![];
+    };
     let mut entries: Vec<Entry> = read
         .flatten()
         .filter_map(|e| {

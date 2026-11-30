@@ -69,16 +69,27 @@ pub fn paint_page(ui: &egui::Ui, painter: &Painter, geom: PageGeom, page: &PageR
 pub fn paint_overlay(ctx: &egui::Context, painter: &Painter, geom: PageGeom, o: &Overlay, thumbs: &mut Thumbs) {
     let s = geom.scale;
     match o {
-        Overlay::Text { rect, text, style } => {
-            let font = egui::FontId::new(style.size * s, style.font.egui_family());
-            let ascent = fonts::ascent(style.font, style.size);
-            for line in crate::model::layout_text_box(text, style, rect.w) {
-                // Ligne de base alignée sur celle du PDF.
-                let pos = geom.to_screen((rect.x + line.x, rect.y + line.baseline - ascent));
-                painter.text(pos, egui::Align2::LEFT_TOP, &line.text, font.clone(), style.color.to_egui());
+        Overlay::Text { rect, text } => {
+            // Même mise en page que le PDF (richtext::layout) : lignes, morceaux, puces.
+            for line in crate::richtext::layout(text, rect.w).lines {
+                for piece in line.marker.iter().chain(&line.pieces) {
+                    let st = piece.style;
+                    let font = egui::FontId::new(st.size * s, st.font.egui_family());
+                    // Ligne de base alignée sur celle du PDF.
+                    let top = rect.y + line.baseline - fonts::ascent(st.font, st.size);
+                    let pos = geom.to_screen((rect.x + piece.x, top));
+                    painter.text(pos, egui::Align2::LEFT_TOP, &piece.text, font, st.color.to_egui());
+                    if st.underline && !piece.text.trim().is_empty() {
+                        let w = fonts::text_width(st.font, st.size, piece.text.trim_end());
+                        let y = rect.y + line.baseline + st.size * 0.12;
+                        let a = geom.to_screen((rect.x + piece.x, y));
+                        let b = geom.to_screen((rect.x + piece.x + w, y));
+                        painter.line_segment([a, b], Stroke::new((st.size / 16.0).max(0.5) * s, st.color.to_egui()));
+                    }
+                }
             }
         }
-        Overlay::Image { rect, image } => {
+        Overlay::Image { rect, image, .. } => {
             let tex = thumbs.image(ctx, image);
             painter.image(tex.id(), geom.rect(*rect), egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }

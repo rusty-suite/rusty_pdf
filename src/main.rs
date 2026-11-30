@@ -19,6 +19,8 @@ mod model;
 mod paper;
 mod print;
 mod recovery;
+mod richtext;
+mod split;
 mod stamp;
 mod ui;
 
@@ -60,9 +62,5 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
-        app::APP_NAME,
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, files)))),
-    )
+    eframe::run_native(app::APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, files)))))
 }

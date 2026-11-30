@@ -1,17 +1,20 @@
-//! Polices de Rusty PDF : familles Liberation (SIL OFL 1.1) intégrées au binaire.
+//! Polices de Rusty PDF : familles Liberation (SIL OFL 1.1) intégrées au binaire, et
+//! polices TrueType importées par l'utilisateur.
 //!
-//! Elles ont les mêmes chasses que les polices standard des PDF (Liberation Sans =
+//! Les Liberation ont les mêmes chasses que les polices standard des PDF (Liberation Sans =
 //! Helvetica/Arial, Serif = Times, Mono = Courier). D'où le choix suivant :
-//!  - la mise en page (retours à la ligne, centrage) est toujours mesurée ici, avec les
-//!    métriques Liberation, et le même découpage sert à l'aperçu et au PDF produit ;
+//!  - la mise en page (retours à la ligne, centrage) est toujours mesurée ici, et le même
+//!    découpage sert à l'aperçu et au PDF produit ;
 //!  - si le texte ne contient que des caractères WinAnsi (latin occidental), le PDF utilise
 //!    la police standard équivalente : rien n'est intégré, le fichier reste léger ;
-//!  - sinon la police Liberation est intégrée au PDF (grec, cyrillique, symboles…).
+//!  - sinon la police Liberation est intégrée au PDF (grec, cyrillique, symboles…) ;
+//!  - une police importée est toujours intégrée au PDF (elle n'existe pas ailleurs) ;
 //!  - l'aperçu à l'écran (egui) dessine avec ces mêmes fichiers : ce que l'on voit est
 //!    ce qui sera imprimé.
 
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Family {
@@ -19,19 +22,29 @@ pub enum Family {
     Sans,
     Serif,
     Mono,
+    /// Police importée : identifiant stable tiré du nom de la famille.
+    Custom(u32),
 }
 
 pub const FAMILIES: [Family; 3] = [Family::Sans, Family::Serif, Family::Mono];
 
 impl Family {
-    /// Clé de langue du nom de la famille.
-    pub fn key(self) -> &'static str {
+    /// Clé de langue du nom d'une famille intégrée (`None` pour une police importée).
+    pub fn key(self) -> Option<&'static str> {
         match self {
-            Family::Sans => "font.sans",
-            Family::Serif => "font.serif",
-            Family::Mono => "font.mono",
+            Family::Sans => Some("font.sans"),
+            Family::Serif => Some("font.serif"),
+            Family::Mono => Some("font.mono"),
+            Family::Custom(_) => None,
         }
     }
+}
+
+/// Familles proposées : les trois intégrées, puis les polices importées.
+pub fn families() -> Vec<Family> {
+    let mut v = FAMILIES.to_vec();
+    v.extend(registry().read().map(|r| r.iter().map(|f| Family::Custom(f.id)).collect::<Vec<_>>()).unwrap_or_default());
+    v
 }
 
 /// Une police précise : famille + graisse + style.
@@ -48,6 +61,19 @@ impl FontKey {
     }
 
     pub const REGULAR: FontKey = FontKey::new(Family::Sans, false, false);
+
+    /// Police importée qui n'existe plus (fichier retiré) : remplacée par Sans.
+    pub fn resolved(self) -> FontKey {
+        match self.family {
+            Family::Custom(id) if custom_face(id, self.bold, self.italic).is_none() => FontKey { family: Family::Sans, ..self },
+            _ => self,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_custom(self) -> bool {
+        matches!(self.resolved().family, Family::Custom(_))
+    }
 }
 
 /// Police standard des PDF équivalente (aucune intégration nécessaire).
@@ -68,9 +94,10 @@ pub enum Builtin {
 }
 
 impl FontKey {
-    pub fn builtin(self) -> Builtin {
+    /// Police standard équivalente ; `None` pour une police importée (toujours intégrée).
+    pub fn builtin(self) -> Option<Builtin> {
         use Builtin::*;
-        match (self.family, self.bold, self.italic) {
+        Some(match (self.resolved().family, self.bold, self.italic) {
             (Family::Sans, false, false) => Helvetica,
             (Family::Sans, true, false) => HelveticaBold,
             (Family::Sans, false, true) => HelveticaOblique,
@@ -83,42 +110,69 @@ impl FontKey {
             (Family::Mono, true, false) => CourierBold,
             (Family::Mono, false, true) => CourierOblique,
             (Family::Mono, true, true) => CourierBoldOblique,
-        }
+            (Family::Custom(_), _, _) => return None,
+        })
     }
 
-    /// Fichier TrueType intégré. Mono n'a pas d'italique livré : l'italique Courier a les
-    /// mêmes chasses (police à chasse fixe), la mesure reste donc exacte.
+    /// Fichier TrueType. Mono n'a pas d'italique livré : l'italique Courier a les mêmes
+    /// chasses (police à chasse fixe), la mesure reste donc exacte.
     pub fn data(self) -> &'static [u8] {
-        match (self.family, self.bold, self.italic) {
-            (Family::Sans, false, false) => include_bytes!("../assets/fonts/LiberationSans-Regular.ttf"),
-            (Family::Sans, true, false) => include_bytes!("../assets/fonts/LiberationSans-Bold.ttf"),
-            (Family::Sans, false, true) => include_bytes!("../assets/fonts/LiberationSans-Italic.ttf"),
-            (Family::Sans, true, true) => include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf"),
-            (Family::Serif, false, false) => include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf"),
-            (Family::Serif, true, false) => include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf"),
-            (Family::Serif, false, true) => include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf"),
-            (Family::Serif, true, true) => include_bytes!("../assets/fonts/LiberationSerif-BoldItalic.ttf"),
-            (Family::Mono, false, _) => include_bytes!("../assets/fonts/LiberationMono-Regular.ttf"),
+        let k = self.resolved();
+        match (k.family, k.bold, k.italic) {
+            (Family::Sans, false, false) => {
+                include_bytes!("../assets/fonts/LiberationSans-Regular.ttf")
+            }
+            (Family::Sans, true, false) => {
+                include_bytes!("../assets/fonts/LiberationSans-Bold.ttf")
+            }
+            (Family::Sans, false, true) => {
+                include_bytes!("../assets/fonts/LiberationSans-Italic.ttf")
+            }
+            (Family::Sans, true, true) => {
+                include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf")
+            }
+            (Family::Serif, false, false) => {
+                include_bytes!("../assets/fonts/LiberationSerif-Regular.ttf")
+            }
+            (Family::Serif, true, false) => {
+                include_bytes!("../assets/fonts/LiberationSerif-Bold.ttf")
+            }
+            (Family::Serif, false, true) => {
+                include_bytes!("../assets/fonts/LiberationSerif-Italic.ttf")
+            }
+            (Family::Serif, true, true) => {
+                include_bytes!("../assets/fonts/LiberationSerif-BoldItalic.ttf")
+            }
+            (Family::Mono, false, _) => {
+                include_bytes!("../assets/fonts/LiberationMono-Regular.ttf")
+            }
             (Family::Mono, true, _) => include_bytes!("../assets/fonts/LiberationMono-Bold.ttf"),
+            (Family::Custom(id), b, i) => custom_face(id, b, i).map(|f| f.data).unwrap_or_default(),
         }
     }
 
     /// Nom de la famille egui qui dessine cette police dans l'aperçu.
     pub fn egui_family(self) -> egui::FontFamily {
-        egui::FontFamily::Name(format!("pdf-{:?}-{}-{}", self.family, self.bold as u8, self.italic as u8).into())
+        let k = self.resolved();
+        // Police importée : une famille egui par fichier réellement utilisé.
+        let (b, i) = match k.family {
+            Family::Custom(id) => custom_face(id, k.bold, k.italic).map(|f| (f.bold, f.italic)).unwrap_or((false, false)),
+            _ => (k.bold, k.italic),
+        };
+        egui::FontFamily::Name(format!("pdf-{:?}-{}-{}", k.family, b as u8, i as u8).into())
     }
 
     fn index(self) -> usize {
         let f = match self.family {
             Family::Sans => 0,
             Family::Serif => 1,
-            Family::Mono => 2,
+            Family::Mono | Family::Custom(_) => 2,
         };
         f * 4 + (self.bold as usize) * 2 + self.italic as usize
     }
 }
 
-/// Toutes les polices, dans l'ordre de `FontKey::index`.
+/// Polices intégrées, dans l'ordre de `FontKey::index`.
 fn all_keys() -> impl Iterator<Item = FontKey> {
     FAMILIES.into_iter().flat_map(|f| [(false, false), (false, true), (true, false), (true, true)].into_iter().map(move |(b, i)| FontKey::new(f, b, i)))
 }
@@ -131,6 +185,12 @@ struct Metrics {
 
 fn metrics(key: FontKey) -> &'static Metrics {
     static CACHE: OnceLock<Vec<Metrics>> = OnceLock::new();
+    let key = key.resolved();
+    if let Family::Custom(id) = key.family {
+        if let Some(f) = custom_face(id, key.bold, key.italic) {
+            return &f.metrics;
+        }
+    }
     let all = CACHE.get_or_init(|| {
         let mut v: Vec<(usize, Metrics)> = all_keys()
             .map(|k| {
@@ -143,6 +203,154 @@ fn metrics(key: FontKey) -> &'static Metrics {
         v.into_iter().map(|(_, m)| m).collect()
     });
     &all[key.index()]
+}
+
+// ── Polices importées ────────────────────────────────────────────────────────
+
+/// Un fichier de police importé (une graisse / un style d'une famille).
+struct CustomFace {
+    bold: bool,
+    italic: bool,
+    data: &'static [u8],
+    metrics: Metrics,
+    file: PathBuf,
+}
+
+/// Famille importée : ses fichiers (normal, gras, italique…).
+struct CustomFamily {
+    id: u32,
+    name: String,
+    faces: Vec<&'static CustomFace>,
+}
+
+/// Registre global (lu par l'interface et par le moteur PDF). Les polices sont gardées en
+/// mémoire jusqu'à la fin du programme : un document ouvert peut encore les utiliser.
+fn registry() -> &'static RwLock<Vec<CustomFamily>> {
+    static REG: OnceLock<RwLock<Vec<CustomFamily>>> = OnceLock::new();
+    REG.get_or_init(|| RwLock::new(vec![]))
+}
+
+/// Fichier d'une famille importée le plus proche du style demandé.
+fn custom_face(id: u32, bold: bool, italic: bool) -> Option<&'static CustomFace> {
+    let reg = registry().read().ok()?;
+    let fam = reg.iter().find(|f| f.id == id)?;
+    let pick = |b: bool, i: bool| fam.faces.iter().find(|f| f.bold == b && f.italic == i).copied();
+    pick(bold, italic).or_else(|| pick(bold, false)).or_else(|| pick(false, italic)).or_else(|| pick(false, false)).or_else(|| fam.faces.first().copied())
+}
+
+/// Nom d'une famille importée.
+pub fn custom_name(id: u32) -> Option<String> {
+    registry().read().ok()?.iter().find(|f| f.id == id).map(|f| f.name.clone())
+}
+
+/// Identifiant stable d'une famille (FNV-1a de son nom) : le même d'un lancement à l'autre.
+fn family_id(name: &str) -> u32 {
+    name.to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// Raison d'un refus d'import (clé de langue).
+#[derive(Debug, PartialEq)]
+pub enum ImportError {
+    Unreadable,
+    /// OpenType à contours CFF : PDFium ne sait pas l'intégrer comme TrueType.
+    NotTrueType,
+    Copy(String),
+}
+
+impl ImportError {
+    pub fn key(&self) -> &'static str {
+        match self {
+            ImportError::Unreadable => "fonts.unreadable",
+            ImportError::NotTrueType => "fonts.not_truetype",
+            ImportError::Copy(_) => "fonts.copy_failed",
+        }
+    }
+}
+
+/// Analyse un fichier : (nom de famille, gras, italique).
+fn inspect(data: &[u8]) -> Result<(String, bool, bool), ImportError> {
+    let face = ttf_parser::Face::parse(data, 0).map_err(|_| ImportError::Unreadable)?;
+    if face.tables().glyf.is_none() {
+        return Err(ImportError::NotTrueType);
+    }
+    // Famille « typographique » (nom 16) en priorité : regroupe Light, Bold… sous un même nom.
+    let name_of = |id: u16| face.names().into_iter().filter(|n| n.name_id == id && n.is_unicode()).find_map(|n| n.to_string());
+    let family = name_of(16).or_else(|| name_of(1)).ok_or(ImportError::Unreadable)?;
+    Ok((family, face.is_bold(), face.is_italic()))
+}
+
+/// Ajoute un fichier au registre (déjà présent dans le dossier des polices).
+fn register(file: &Path) -> Result<String, ImportError> {
+    let bytes = std::fs::read(file).map_err(|_| ImportError::Unreadable)?;
+    let (name, bold, italic) = inspect(&bytes)?;
+    let data: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    let face = ttf_parser::Face::parse(data, 0).map_err(|_| ImportError::Unreadable)?;
+    let upem = face.units_per_em() as f32;
+    let face: &'static CustomFace = Box::leak(Box::new(CustomFace { bold, italic, data, metrics: Metrics { face, upem }, file: file.to_path_buf() }));
+    let id = family_id(&name);
+    let mut reg = registry().write().map_err(|_| ImportError::Unreadable)?;
+    match reg.iter_mut().find(|f| f.id == id) {
+        Some(fam) => {
+            fam.faces.retain(|f| !(f.bold == bold && f.italic == italic));
+            fam.faces.push(face);
+        }
+        None => reg.push(CustomFamily { id, name: name.clone(), faces: vec![face] }),
+    }
+    reg.sort_by_key(|f| f.name.to_lowercase());
+    Ok(name)
+}
+
+pub fn fonts_dir(work_dir: &Path) -> PathBuf {
+    work_dir.join("fonts")
+}
+
+/// Charge les polices déjà importées (au lancement). Les fichiers illisibles sont ignorés.
+pub fn load_imported(work_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(fonts_dir(work_dir)) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| is_font_file(p)).collect();
+    files.sort();
+    for f in files {
+        if let Err(e) = register(&f) {
+            log::warn!("Police ignorée ({}) : {e:?}", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        }
+    }
+}
+
+pub fn is_font_file(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf")).unwrap_or(false)
+}
+
+/// Importe une police : vérifiée, copiée dans le dossier des polices, ajoutée au registre.
+/// Renvoie le nom de la famille.
+pub fn import(work_dir: &Path, source: &Path) -> Result<String, ImportError> {
+    let bytes = std::fs::read(source).map_err(|_| ImportError::Unreadable)?;
+    inspect(&bytes)?;
+    let dir = fonts_dir(work_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| ImportError::Copy(e.to_string()))?;
+    let name = source.file_name().ok_or(ImportError::Unreadable)?;
+    let dest = dir.join(name);
+    std::fs::write(&dest, &bytes).map_err(|e| ImportError::Copy(e.to_string()))?;
+    register(&dest)
+}
+
+/// Familles importées : (identifiant, nom, nombre de fichiers).
+pub fn imported() -> Vec<(u32, String, usize)> {
+    registry().read().map(|r| r.iter().map(|f| (f.id, f.name.clone(), f.faces.len())).collect()).unwrap_or_default()
+}
+
+/// Retire une famille importée (ses fichiers sont supprimés du dossier des polices).
+/// Les textes qui l'utilisaient passent en Sans.
+pub fn remove(id: u32) {
+    if let Ok(mut reg) = registry().write() {
+        if let Some(fam) = reg.iter().find(|f| f.id == id) {
+            for f in &fam.faces {
+                let _ = std::fs::remove_file(&f.file);
+            }
+        }
+        reg.retain(|f| f.id != id);
+    }
 }
 
 /// Largeur d'un caractère, en points, pour une taille de 1 point.
@@ -235,23 +443,62 @@ pub fn is_winansi(text: &str) -> bool {
     text.chars().all(|c| matches!(c as u32, 0x20..=0x7e | 0xa0..=0xff) || c == '\n' || c == '\r' || c == '\t' || EXTRA.contains(c))
 }
 
-/// Ajoute les polices à egui pour l'aperçu (une famille egui par police).
+/// Ajoute les polices à egui pour l'aperçu (une famille egui par police) : intégrées et
+/// importées. À rappeler après un import.
 pub fn install_egui(ctx: &egui::Context) {
     use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    if let Ok(reg) = registry().read() {
+        for fam in reg.iter() {
+            for f in &fam.faces {
+                let key = FontKey::new(Family::Custom(fam.id), f.bold, f.italic);
+                ctx.add_font(FontInsert::new(
+                    &format!("rusty-pdf-custom-{}-{}-{}", fam.id, f.bold as u8, f.italic as u8),
+                    egui::FontData::from_static(f.data),
+                    vec![InsertFontFamily { family: key.egui_family(), priority: FontPriority::Highest }],
+                ));
+            }
+        }
+    }
     for key in all_keys() {
         let name = format!("rusty-pdf-{}", key.index());
         // Mono italique : même fichier que Mono, déjà chargé sous un autre nom ; pas grave.
-        ctx.add_font(FontInsert::new(
-            &name,
-            egui::FontData::from_static(key.data()),
-            vec![InsertFontFamily { family: key.egui_family(), priority: FontPriority::Highest }],
-        ));
+        ctx.add_font(FontInsert::new(&name, egui::FontData::from_static(key.data()), vec![InsertFontFamily { family: key.egui_family(), priority: FontPriority::Highest }]));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_imported_font_falls_back_to_sans() {
+        let k = FontKey::new(Family::Custom(12345), true, false);
+        assert_eq!(k.resolved(), FontKey::new(Family::Sans, true, false));
+        assert!(!k.is_custom());
+        assert!(text_width(k, 10.0, "abc") > 0.0);
+        assert!(k.builtin().is_some());
+    }
+
+    #[test]
+    fn imports_a_truetype_font() {
+        let d = tempfile::tempdir().unwrap();
+        // Une police TrueType quelconque : Liberation Serif, copiée comme si l'utilisateur l'importait.
+        let src = d.path().join("MaPolice.ttf");
+        std::fs::write(&src, FontKey::new(Family::Serif, false, false).data()).unwrap();
+        let name = import(d.path(), &src).unwrap();
+        assert_eq!(name, "Liberation Serif");
+        let id = family_id(&name);
+        assert!(families().contains(&Family::Custom(id)));
+        let k = FontKey::new(Family::Custom(id), false, false);
+        assert!(k.is_custom() && k.builtin().is_none());
+        // Mêmes métriques que la police intégrée correspondante.
+        let serif = FontKey::new(Family::Serif, false, false);
+        assert!((text_width(k, 12.0, "Bonjour") - text_width(serif, 12.0, "Bonjour")).abs() < 0.01);
+        // Gras demandé, pas de fichier gras importé : le fichier normal sert.
+        assert_eq!(FontKey::new(Family::Custom(id), true, false).data().len(), k.data().len());
+        assert!(fonts_dir(d.path()).join("MaPolice.ttf").is_file());
+        assert_eq!(import(d.path(), &d.path().join("absent.ttf")), Err(ImportError::Unreadable));
+    }
 
     #[test]
     fn helvetica_metrics_match() {
