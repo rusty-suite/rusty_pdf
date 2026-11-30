@@ -17,6 +17,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let info = app.app_info();
     let mut open = true;
     let mut check_updates = app.settings.common.check_updates;
+    let (mut autosave, mut interval) = (app.settings.autosave, app.settings.autosave_interval);
     let lang = app.lang.clone();
     let (checking, mut check_now) = (app.checking_update(), false);
     let office = crate::convert::office::find_soffice();
@@ -32,6 +33,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if check_updates { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut check_updates, &text);
             });
+            ui_kit::setting_row(ui, &lang.t("settings.autosave"), Some(&lang.t("settings.autosave_help")), |ui| {
+                let text = lang.t(if autosave { "settings.on" } else { "settings.off" });
+                ui_kit::slider2(ui, &mut autosave, &text);
+            });
+            if autosave {
+                ui_kit::setting_row(ui, &lang.t("settings.autosave_interval"), None, |ui| {
+                    ui.add(egui::DragValue::new(&mut interval).range(crate::recovery::INTERVAL_RANGE).suffix(" s"));
+                });
+            }
             ui.add_enabled_ui(!checking, |ui| {
                 if ui_kit::button_icon(ui, ui_kit::icons::UPDATE, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {
                     check_now = true;
@@ -59,6 +69,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     );
     if check_updates != app.settings.common.check_updates {
         app.settings.common.check_updates = check_updates;
+        app.save_settings();
+    }
+    if (autosave, interval) != (app.settings.autosave, app.settings.autosave_interval) {
+        app.settings.autosave = autosave;
+        app.settings.autosave_interval = interval;
         app.save_settings();
     }
     if check_now {

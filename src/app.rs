@@ -33,7 +33,7 @@ pub fn user_agent() -> String {
     format!("{APP_ID}/{VERSION}")
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Default)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub common: CommonSettings,
@@ -48,6 +48,35 @@ pub struct Settings {
     /// Dernier dossier utilisé dans les boîtes de dialogue.
     #[serde(default)]
     pub last_dir: Option<PathBuf>,
+    /// Copie de récupération automatique du document en cours.
+    #[serde(default = "default_true")]
+    pub autosave: bool,
+    /// Intervalle entre deux copies, en secondes.
+    #[serde(default = "default_autosave_interval")]
+    pub autosave_interval: u32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_autosave_interval() -> u32 {
+    crate::recovery::DEFAULT_INTERVAL
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            common: CommonSettings::default(),
+            convert: ConvertOptions::default(),
+            stamp: StampOptions::default(),
+            print: PrintOptions::default(),
+            recent: vec![],
+            last_dir: None,
+            autosave: true,
+            autosave_interval: crate::recovery::DEFAULT_INTERVAL,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,11 +104,18 @@ pub struct Doc {
     pub dirty: bool,
     /// Sources ajoutées à ce document (gardées tant qu'il est ouvert : l'annulation peut y revenir).
     pub owned: Vec<SourceId>,
+    /// Copie de récupération de cette session de travail (voir `recovery`).
+    pub recovery_id: String,
+    /// Empreinte du contenu au moment de la dernière copie ou du dernier enregistrement.
+    pub saved_fingerprint: u64,
+    /// Heure (interface) de la dernière copie.
+    pub last_autosave: f64,
 }
 
 impl Doc {
     pub fn new(project: Project, owned: Vec<SourceId>) -> Doc {
-        Doc { project, history: History::default(), dirty: false, owned }
+        let saved_fingerprint = project.fingerprint();
+        Doc { project, history: History::default(), dirty: false, owned, recovery_id: crate::recovery::new_id(), saved_fingerprint, last_autosave: 0.0 }
     }
 
     /// Nom affiché : fichier, ou « Nouveau document ».
@@ -102,6 +138,8 @@ pub enum OpenPurpose {
     Document,
     /// Pages insérées dans le document, à la position donnée.
     Insert { at: usize },
+    /// Copie de récupération rouverte (voir `App::restoring`).
+    Restore,
 }
 
 pub struct Opening {
@@ -140,6 +178,8 @@ pub struct Saving {
     rx: Reply<()>,
     path: PathBuf,
     kind: SaveKind,
+    /// Empreinte du projet enregistré.
+    fingerprint: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,6 +262,12 @@ pub struct App {
     allow_close: bool,
     last_title: String,
     parent: Option<ParentWindow>,
+    /// Copies de récupération trouvées au lancement, proposées à l'utilisateur.
+    pub recovery: Vec<crate::recovery::Entry>,
+    /// Copie en cours de réouverture.
+    pub restoring: Option<crate::recovery::Entry>,
+    /// Copie en cours d'assemblage : (session, empreinte, description, PDF).
+    autosave_rx: Option<(String, u64, crate::recovery::Entry, Reply<Vec<u8>>)>,
 }
 
 impl App {
@@ -277,8 +323,12 @@ impl App {
             allow_close: false,
             last_title: String::new(),
             parent: None,
+            recovery: vec![],
+            restoring: None,
+            autosave_rx: None,
             work_dir,
         };
+        app.recovery = crate::recovery::list(&app.work_dir);
         app.stamp.options = app.settings.stamp.clone();
         app.convert.options = app.settings.convert;
         app.print.options = app.settings.print.clone();
@@ -418,6 +468,21 @@ impl App {
                 self.pages.clear();
                 self.add_recent(&path);
             }
+            OpenPurpose::Restore => {
+                let Some(entry) = self.restoring.take() else { return };
+                self.close_document();
+                let mut project = Project { path: entry.original.clone(), ..Project::default() };
+                project.insert_source(&info, None);
+                let mut doc = Doc::new(project, vec![id]);
+                // Mêmes fichiers de récupération : la prochaine copie remplace celle-ci.
+                doc.recovery_id = entry.id.clone();
+                doc.dirty = true;
+                self.doc = Some(doc);
+                self.viewer.reset();
+                self.pages.clear();
+                self.section = Section::Document;
+                self.toasts.push(Tone::Success, self.lang.t("recovery.restored"), self.lang.t("recovery.restored_text"));
+            }
             OpenPurpose::Insert { at } => match self.doc.as_mut() {
                 Some(doc) => {
                     let at = if at == usize::MAX { doc.project.pages.len() } else { at };
@@ -435,6 +500,9 @@ impl App {
     /// Ferme le document de l'éditeur (sans question) et libère ses sources.
     pub fn close_document(&mut self) {
         if let Some(doc) = self.doc.take() {
+            // Fermer est un choix explicite (enregistré, ou « Ne pas enregistrer ») : plus
+            // rien à récupérer.
+            crate::recovery::remove(&self.work_dir, &doc.recovery_id);
             self.release(doc.owned);
         }
         self.viewer.reset();
@@ -517,8 +585,9 @@ impl App {
         if self.saving.is_some() {
             return;
         }
+        let fingerprint = project.fingerprint();
         let rx = self.engine.save(project, path.clone());
-        self.saving = Some(Saving { rx, path, kind });
+        self.saving = Some(Saving { rx, path, kind, fingerprint });
     }
 
     pub fn is_saving(&self) -> bool {
@@ -604,6 +673,8 @@ impl App {
                         if let Some(doc) = self.doc.as_mut() {
                             doc.project.path = Some(s.path.clone());
                             doc.dirty = false;
+                            doc.saved_fingerprint = s.fingerprint;
+                            crate::recovery::remove(&self.work_dir, &doc.recovery_id);
                         }
                         self.add_recent(&s.path);
                     }
@@ -623,6 +694,7 @@ impl App {
                 }
             }
         }
+        self.poll_autosave(now);
         ui::merge::poll(self);
         ui::convert::poll(self, now);
         ui::stamp::poll(self, now);
@@ -639,6 +711,60 @@ impl App {
                 self.logo.finish(true, now);
             }
         }
+    }
+
+    /// Copie de récupération : assemblée par le moteur quand le document a changé depuis
+    /// la dernière copie et que l'intervalle est écoulé, puis écrite sur un fil à part.
+    fn poll_autosave(&mut self, now: f64) {
+        if let Some((id, fp, entry, rx)) = self.autosave_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(bytes)) => {
+                    let dir = self.work_dir.clone();
+                    let write_id = id.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::recovery::write(&dir, &write_id, &entry, &bytes) {
+                            log::warn!("Copie de récupération non écrite : {e}");
+                        }
+                    });
+                    if let Some(doc) = self.doc.as_mut().filter(|d| d.recovery_id == id) {
+                        doc.saved_fingerprint = fp;
+                    }
+                }
+                Ok(Err(e)) => log::warn!("Copie de récupération impossible : {e:?}"),
+                Err(_) => self.autosave_rx = Some((id, fp, entry, rx)),
+            }
+            return;
+        }
+        if !self.settings.autosave || self.saving.is_some() {
+            return;
+        }
+        let interval = self.settings.autosave_interval.clamp(*crate::recovery::INTERVAL_RANGE.start(), *crate::recovery::INTERVAL_RANGE.end()) as f64;
+        let lang = self.lang.clone();
+        let Some(doc) = self.doc.as_mut() else { return };
+        if !doc.dirty || now - doc.last_autosave < interval {
+            return;
+        }
+        doc.last_autosave = now;
+        let fp = doc.project.fingerprint();
+        if fp == doc.saved_fingerprint {
+            return;
+        }
+        let entry = crate::recovery::Entry {
+            id: String::new(),
+            original: doc.project.path.clone(),
+            title: doc.title(&lang),
+            saved_at: chrono::Local::now().format("%d.%m.%Y %H:%M").to_string(),
+        };
+        let rx = self.engine.compose(doc.project.clone());
+        self.autosave_rx = Some((doc.recovery_id.clone(), fp, entry, rx));
+    }
+
+    /// Rouvre une copie de récupération comme document (avec ses modifications à enregistrer).
+    pub fn restore(&mut self, entry: crate::recovery::Entry) {
+        let pdf = crate::recovery::pdf_path(&self.work_dir, &entry.id);
+        self.recovery.retain(|e| e.id != entry.id);
+        self.restoring = Some(entry);
+        self.open_pdf(pdf, OpenPurpose::Restore, None);
     }
 
     /// Réseau, langues distantes, mise à jour, second lancement.
@@ -816,6 +942,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Fermeture normale : un document sans modification en attente n'a plus de copie
+    /// à garder. Avec des modifications (fermeture forcée, mise à jour), la copie reste et
+    /// sera proposée au prochain lancement.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(doc) = self.doc.as_ref().filter(|d| !d.dirty) {
+            crate::recovery::remove(&self.work_dir, &doc.recovery_id);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
         if let (Ok(w), Ok(d)) = (frame.window_handle(), frame.display_handle()) {
@@ -889,6 +1024,11 @@ impl eframe::App for App {
         self.update_title(ctx);
         if !self.opening.is_empty() || self.saving.is_some() || self.thumbs.busy() || self.logo.showing(now) {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        // egui ne redessine que sur un événement : sans ce réveil, une fenêtre laissée
+        // inactive ne ferait jamais sa copie de récupération.
+        if self.settings.autosave && self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
     }
 }

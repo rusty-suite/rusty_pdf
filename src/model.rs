@@ -324,6 +324,57 @@ impl Project {
         self.pages.retain(|p| !uids.contains(&p.uid));
     }
 
+    /// Empreinte du contenu : change dès qu'une page ou un élément change (ordre,
+    /// rotation, format, position, texte, style…). Sert à n'écrire une copie de
+    /// récupération que si quelque chose a bougé depuis la précédente.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let f = |h: &mut std::collections::hash_map::DefaultHasher, v: f32| v.to_bits().hash(h);
+        for p in &self.pages {
+            p.uid.hash(&mut h);
+            match p.source {
+                PageSource::Pdf { src, index } => (0u8, src, index).hash(&mut h),
+                PageSource::Blank => 1u8.hash(&mut h),
+            }
+            p.rotation.hash(&mut h);
+            if let Some((w, ht)) = p.size {
+                f(&mut h, w);
+                f(&mut h, ht);
+            }
+            (p.fit as u8).hash(&mut h);
+            for o in &p.overlays {
+                o.key().hash(&mut h);
+                let b = o.bounds();
+                for v in [b.x, b.y, b.w, b.h] {
+                    f(&mut h, v);
+                }
+                match o {
+                    Overlay::Text { text, style, .. } => {
+                        text.hash(&mut h);
+                        style.font.hash(&mut h);
+                        f(&mut h, style.size);
+                        style.color.hash(&mut h);
+                        (style.align as u8).hash(&mut h);
+                    }
+                    Overlay::Image { image, .. } => image.uid.hash(&mut h),
+                    Overlay::Shape { stroke, fill, .. } => {
+                        stroke.map(|s| (s.color, s.width.to_bits())).hash(&mut h);
+                        fill.hash(&mut h);
+                    }
+                    Overlay::Line { stroke, .. } => (stroke.color, stroke.width.to_bits()).hash(&mut h),
+                    Overlay::Highlight { color, .. } => color.hash(&mut h),
+                    Overlay::Whiteout { .. } => {}
+                    Overlay::Ink { points, stroke } => {
+                        points.len().hash(&mut h);
+                        (stroke.color, stroke.width.to_bits()).hash(&mut h);
+                    }
+                }
+            }
+        }
+        h.finish()
+    }
+
     /// Sources encore utilisées par au moins une page.
     pub fn used_sources(&self) -> Vec<SourceId> {
         let mut v: Vec<SourceId> = self.pages.iter().filter_map(|p| if let PageSource::Pdf { src, .. } = p.source { Some(src) } else { None }).collect();
@@ -406,6 +457,25 @@ mod tests {
         let uid = p.pages[0].uid;
         p.move_pages(&[uid], 99);
         assert_eq!(order(&p), vec![2, 3, 0, 1, 4]);
+    }
+
+    #[test]
+    fn fingerprint_follows_changes() {
+        let mut p = project(2);
+        let a = p.fingerprint();
+        assert_eq!(a, p.clone().fingerprint());
+        p.pages[0].rotation = Rotation::R90;
+        let b = p.fingerprint();
+        assert_ne!(a, b);
+        p.pages[1].overlays.push(Overlay::Text { rect: Rect::new(0.0, 0.0, 10.0, 10.0), text: "a".into(), style: TextStyle::default() });
+        let c = p.fingerprint();
+        assert_ne!(b, c);
+        if let Overlay::Text { text, .. } = &mut p.pages[1].overlays[0] {
+            text.push('b');
+        }
+        assert_ne!(c, p.fingerprint());
+        p.pages[1].overlays[0].translate(1.0, 0.0);
+        assert_ne!(c, p.fingerprint());
     }
 
     #[test]
