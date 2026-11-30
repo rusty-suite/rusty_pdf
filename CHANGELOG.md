@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.1.0] - 2026-11-30
+
 ### Ajouté
 - Nouvelle version complète de Rusty PDF, réécrite sur la charte Rusty Suite (remplace
   Rusty PDF Manager, Rusty PDF Concatener et Add Date to PDF).
