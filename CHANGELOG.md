@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.7.0] - 2026-11-30
+
 ### Corrigé
 - « Définir par défaut » ouvrait un dossier au lieu de la page « Applications par défaut » de Windows (kit rusty_kit v0.7.2).
 
