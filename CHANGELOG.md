@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.8.0] - 2026-11-30
+
 ### Ajouté
 - Plusieurs documents ouverts en même temps, chacun dans sa fenêtre : un PDF ouvert depuis
   l'explorateur (double-clic, « Ouvrir avec ») alors qu'un document est déjà ouvert s'ouvre
