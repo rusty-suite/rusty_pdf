@@ -380,15 +380,18 @@ pub struct PageRef {
     pub size: Option<(f32, f32)>,
     pub fit: Fit,
     pub overlays: Vec<Overlay>,
+    /// Objets d'origine de la page source masqués parce qu'ils ont été modifiés (leur
+    /// remplaçant est dans `overlays`) ; numéros dans la page source.
+    pub hidden: Vec<u32>,
 }
 
 impl PageRef {
     pub fn from_source(src: SourceId, index: u16) -> PageRef {
-        PageRef { uid: next_uid(), source: PageSource::Pdf { src, index }, rotation: Rotation::R0, size: None, fit: Fit::Contain, overlays: vec![] }
+        PageRef { uid: next_uid(), source: PageSource::Pdf { src, index }, rotation: Rotation::R0, size: None, fit: Fit::Contain, overlays: vec![], hidden: vec![] }
     }
 
     pub fn blank(size: (f32, f32)) -> PageRef {
-        PageRef { uid: next_uid(), source: PageSource::Blank, rotation: Rotation::R0, size: Some(size), fit: Fit::Contain, overlays: vec![] }
+        PageRef { uid: next_uid(), source: PageSource::Blank, rotation: Rotation::R0, size: Some(size), fit: Fit::Contain, overlays: vec![], hidden: vec![] }
     }
 
     /// Copie indépendante (nouvel identifiant), pour « dupliquer ».

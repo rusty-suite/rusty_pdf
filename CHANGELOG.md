@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.10.0] - 2026-12-01
+
+### Ajouté
+- Modifier un document ouvert : outil « Modifier le contenu ». Au survol, le texte (ligne entière) ou l'image d'origine du PDF est encadré ; un clic rend le texte modifiable sur place (police proche, même taille et couleur) ou l'image déplaçable, redimensionnable et supprimable. L'objet d'origine est retiré du PDF enregistré, la source n'est jamais modifiée ; Ctrl+Z rend l'original.
+
 ## [0.9.0] - 2026-12-01
 
 ### Ajouté

@@ -61,6 +61,8 @@ wrong = "Wrong password"
 open = "Open"
 
 [tool]
+content = "Edit content"
+content_help = "Click a text or an image of the PDF to change it: the text becomes editable in place (similar font, same size and colour), the image can be moved, resized or deleted. Ctrl+Z restores the original."
 select = "Select and move"
 select_help = "Click an element to select it, drag it to move it, drag a corner to resize it."
 text = "Text"
@@ -405,3 +407,11 @@ failed = "Could not open a new window"
 [tabs]
 close = "Close (middle click)"
 new = "New blank document in a tab (Ctrl+N)"
+
+[content]
+edit_text = "Click to edit this text"
+edit_image = "Click to move, resize or delete this image"
+rotated = "Rotate the page back to its original orientation to edit its content."
+blank = "A blank page has no original content: use the Text tool."
+nothing = "No text or image of the PDF here."
+image_failed = "Could not read this image"

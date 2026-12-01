@@ -705,6 +705,7 @@ impl App {
             if !keep.contains(&id) {
                 self.engine.close(id);
                 self.thumbs.forget(id);
+                crate::ui::content_edit::forget(self, id);
                 self.sources.retain(|s| s.id != id);
             }
         }

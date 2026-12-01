@@ -383,7 +383,7 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
                 label(ui, &format!("{} × {} px", img.width, img.height));
             }
         }
-        Tool::Whiteout | Tool::Select => {}
+        Tool::Whiteout | Tool::Select | Tool::EditContent => {}
     }
 }
 

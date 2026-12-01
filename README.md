@@ -15,6 +15,10 @@ Fait partie de la **Rusty Suite**.
   masquer puis écrire par-dessus) et de tracés à main levée (signature). Chaque élément se
   sélectionne, se déplace, se redimensionne, se duplique, passe devant ou derrière.
   Annuler / rétablir sans limite pratique (Ctrl+Z, Ctrl+Y).
+- **Modification du contenu d'origine** (outil « Modifier le contenu ») : un clic sur un texte
+  du PDF le rend modifiable sur place (ligne entière, police proche, même taille et couleur),
+  un clic sur une image permet de la déplacer, la redimensionner ou la supprimer. L'original
+  est retiré du PDF enregistré ; Ctrl+Z le rend. Pages dans leur orientation d'origine.
 - **Saisie directe** : on clique et on tape sur la page, comme dans un traitement de texte
   (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
   style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,

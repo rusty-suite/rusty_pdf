@@ -87,8 +87,45 @@ fn compose_reorders_rotates_resizes_and_draws() {
     // Position : en haut à gauche de la page (fractions de la page vue).
     let r = hits[0].rects[0];
     assert!(r[0] < 0.3 && r[1] < 0.3, "texte mal placé : {r:?}");
-    let page = wait(e.render(info.id, 2, 200, Rotation::R0)).unwrap();
+    let page = wait(e.render(info.id, 2, 200, Rotation::R0, vec![])).unwrap();
     assert_eq!(page.image.size[0], 200);
+}
+
+/// Contenu d'origine : lignes de texte lues, puis texte masqué absent du PDF enregistré
+/// (et du rendu), le reste de la page intact.
+#[test]
+fn original_text_is_listed_hidden_and_removed() {
+    let (e, dir) = engine();
+    let bytes = md_pdf(&e, dir.path(), "Premiere ligne a changer
+
+Deuxieme ligne gardee", Paper::A5);
+    let info = wait(e.open_bytes("c.pdf".into(), None, bytes)).unwrap();
+    let items = wait(e.content(info.id, 0)).unwrap();
+    let first = items
+        .iter()
+        .find(|it| matches!(&it.kind, ContentKind::Text { text, .. } if text.contains("Premiere")))
+        .unwrap_or_else(|| panic!("ligne introuvable : {items:?}"));
+    // Une ligne entière, regroupée, en haut de la page.
+    let ContentKind::Text { text, size, .. } = &first.kind else { unreachable!() };
+    assert!(text.contains("changer"), "{text}");
+    assert!(*size > 4.0);
+    assert!(first.rect[1] < 0.5 && first.rect[2] > 0.0);
+    // Rendu sans la ligne : l'image change.
+    let full = wait(e.render(info.id, 0, 300, Rotation::R0, vec![])).unwrap();
+    let hidden = wait(e.render(info.id, 0, 300, Rotation::R0, first.objects.clone())).unwrap();
+    assert_ne!(full.image.pixels, hidden.image.pixels);
+    // La source n'est pas modifiée par le rendu.
+    let again = wait(e.render(info.id, 0, 300, Rotation::R0, vec![])).unwrap();
+    assert_eq!(full.image.pixels, again.image.pixels);
+    // Enregistrement : la ligne masquée disparaît, l'autre reste.
+    let mut project = Project::default();
+    project.insert_source(&info, None);
+    project.pages[0].hidden = first.objects.clone();
+    let out = dir.path().join("modifie.pdf");
+    wait(e.save(project, out.clone())).unwrap();
+    let saved = wait(e.open_file(&out, None)).unwrap();
+    assert!(wait(e.search(saved.id, "Premiere".into())).unwrap().is_empty());
+    assert_eq!(wait(e.search(saved.id, "Deuxieme".into())).unwrap().len(), 1);
 }
 
 #[test]
