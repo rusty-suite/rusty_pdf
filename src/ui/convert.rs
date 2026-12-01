@@ -266,9 +266,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             return;
         }
         let before = app.convert.options;
-        egui::SidePanel::left("convert_options").resizable(false).exact_width(400.0).show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| options_panel(app, ui));
-        });
+        super::options_column(ui, "convert_options", 440.0, |ui| options_panel(app, ui));
         if app.convert.options != before {
             app.convert.changed_at = Some(now);
             app.save_settings();

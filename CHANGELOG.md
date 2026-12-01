@@ -8,6 +8,14 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.10.1] - 2026-12-01
+
+### Modifié
+- « Modifier le contenu » devient un mode : l'outil reste actif après chaque modification et se quitte d'un nouveau clic sur son bouton. Pendant ce mode, un texte déjà modifié se réécrit d'un clic, un élément se déplace ou se redimensionne directement.
+
+### Corrigé
+- Annotation récursive et conversion : la colonne d'options n'est plus coupée à droite (distances, choix des pages, textes d'aide). Elle est plus large, réglable à la souris, et sa barre de défilement ne recouvre plus les champs ; les distances sont placées sous la grille de position.
+
 ## [0.10.0] - 2026-12-01
 
 ### Ajouté

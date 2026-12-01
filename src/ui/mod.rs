@@ -25,6 +25,20 @@ use std::path::PathBuf;
 
 /// Symboles propres à Rusty PDF, pris dans le jeu Phosphor de la charte (catalogue du
 /// kit : `icons::phosphor`). À proposer au catalogue commun s'ils servent ailleurs.
+/// Colonne d'options à gauche d'une page (annotation, conversion) : largeur réglable à la
+/// souris, et barre de défilement à côté du contenu (une barre flottante recouvrait les
+/// champs du bord droit).
+pub fn options_column(ui: &mut egui::Ui, id: &str, default_width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    egui::SidePanel::left(id.to_string()).resizable(true).default_width(default_width).width_range(340.0..=720.0).show_inside(ui, |ui| {
+        ui.style_mut().spacing.scroll.floating = false;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Marge à droite : les champs ne touchent pas la barre de défilement.
+            ui.set_max_width(ui.available_width() - 8.0);
+            add(ui)
+        });
+    });
+}
+
 pub mod icons {
     use rusty_ui::icons::phosphor as ph;
     pub const DOCUMENT: &str = ph::FILE_PDF;
