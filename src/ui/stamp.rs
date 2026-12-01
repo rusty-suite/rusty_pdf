@@ -156,9 +156,7 @@ fn start(app: &mut App, now: f64) {
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     workspace(ctx, |ui| {
-        egui::SidePanel::left("stamp_options").resizable(false).exact_width(360.0).show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| options(app, ui, now));
-        });
+        super::options_column(ui, "stamp_options", 440.0, |ui| options(app, ui, now));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tk::BG_PANEL)).show_inside(ui, |ui| preview(app, ui));
     });
     if app.stamp.run.is_some() || app.stamp.preview_open.is_some() {
@@ -243,28 +241,25 @@ fn options(app: &mut App, ui: &mut egui::Ui, now: f64) {
     ui.separator();
     // Position : grille 3 × 3 + décalage.
     ui.label(Text::Label.rich(lang.t("stamp.position")).color(tk::TEXT_SECONDARY));
-    ui.horizontal(|ui| {
-        egui::Grid::new("stamp_anchor").spacing([2.0, 2.0]).show(ui, |ui| {
-            for (i, a) in ANCHORS.iter().enumerate() {
-                let r = ui.add(egui::Button::new("").selected(o.anchor == *a).min_size(egui::vec2(22.0, 18.0)));
-                if r.on_hover_text(lang.t(anchor_key(*a))).clicked() {
-                    o.anchor = *a;
-                }
-                if i % 3 == 2 {
-                    ui.end_row();
-                }
+    egui::Grid::new("stamp_anchor").spacing([2.0, 2.0]).show(ui, |ui| {
+        for (i, a) in ANCHORS.iter().enumerate() {
+            let r = ui.add(egui::Button::new("").selected(o.anchor == *a).min_size(egui::vec2(22.0, 18.0)));
+            if r.on_hover_text(lang.t(anchor_key(*a))).clicked() {
+                o.anchor = *a;
             }
-        });
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(Text::Label.rich(lang.t("stamp.offset_x")));
-                ui.add(egui::DragValue::new(&mut o.offset_mm.0).range(0.0..=500.0).speed(0.5).suffix(" mm"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(Text::Label.rich(lang.t("stamp.offset_y")));
-                ui.add(egui::DragValue::new(&mut o.offset_mm.1).range(0.0..=500.0).speed(0.5).suffix(" mm"));
-            });
-        });
+            if i % 3 == 2 {
+                ui.end_row();
+            }
+        }
+    });
+    // Distances sous la grille (et non à côté) : la ligne tient dans une colonne étroite.
+    egui::Grid::new("stamp_offsets").num_columns(2).spacing([tk::SPACE_3, tk::SPACE_2]).show(ui, |ui| {
+        ui.label(Text::Label.rich(lang.t("stamp.offset_x")));
+        ui.add(egui::DragValue::new(&mut o.offset_mm.0).range(0.0..=500.0).speed(0.5).suffix(" mm"));
+        ui.end_row();
+        ui.label(Text::Label.rich(lang.t("stamp.offset_y")));
+        ui.add(egui::DragValue::new(&mut o.offset_mm.1).range(0.0..=500.0).speed(0.5).suffix(" mm"));
+        ui.end_row();
     });
     ui.label(Text::Label.rich(lang.t("stamp.adapts")).color(tk::TEXT_MUTED));
     // Pages.
