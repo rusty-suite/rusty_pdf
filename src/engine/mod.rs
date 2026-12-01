@@ -5,10 +5,12 @@
 //! (`Reply`) sans jamais bloquer l'affichage. Les demandes sont traitées dans l'ordre.
 
 mod compose;
+mod content;
 mod draw;
 mod library;
 
 pub use compose::{stamp_preview, write_atomic};
+pub use content::{ContentItem, ContentKind};
 pub use library::BUILD as PDFIUM_BUILD;
 
 use crate::convert::ConvertOptions;
@@ -68,7 +70,10 @@ enum Job {
     OpenFile { path: PathBuf, password: Option<String>, reply: Sender<Result<SourceInfo, EngineError>> },
     OpenBytes { name: String, path: Option<PathBuf>, bytes: Vec<u8>, reply: Sender<Result<SourceInfo, EngineError>> },
     Close(SourceId),
-    Render { src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool, reply: Sender<Result<Rendered, EngineError>> },
+    /// `hidden` : objets d'origine masqués (modifiés), non dessinés.
+    Render { src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool, hidden: Vec<u32>, reply: Sender<Result<Rendered, EngineError>> },
+    Content { src: SourceId, index: u16, reply: Sender<Result<Vec<ContentItem>, EngineError>> },
+    ContentImage { src: SourceId, index: u16, object: u32, reply: Sender<Result<Vec<u8>, EngineError>> },
     Compose { project: Project, reply: Sender<Result<Vec<u8>, EngineError>> },
     Save { project: Project, path: PathBuf, reply: Sender<Result<(), EngineError>> },
     Convert { path: PathBuf, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
@@ -127,15 +132,15 @@ impl Engine {
     }
 
     /// Rendu d'une page à `width` pixels de large, rotation de l'utilisateur comprise.
-    pub fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation) -> Reply<Rendered> {
-        self.send(|reply| Job::Render { src, index, width, rotation, print: false, reply })
+    pub fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, hidden: Vec<u32>) -> Reply<Rendered> {
+        self.send(|reply| Job::Render { src, index, width, rotation, print: false, hidden, reply })
     }
 
     /// Rendu pour l'imprimante (qualité impression, annotations comprises). Sous Linux,
     /// CUPS imprime le PDF directement : ce rendu ne sert qu'à Windows.
     #[cfg(windows)]
     pub fn render_print(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation) -> Reply<Rendered> {
-        self.send(|reply| Job::Render { src, index, width, rotation, print: true, reply })
+        self.send(|reply| Job::Render { src, index, width, rotation, print: true, hidden: vec![], reply })
     }
 
     pub fn compose(&self, project: Project) -> Reply<Vec<u8>> {
@@ -159,6 +164,16 @@ impl Engine {
         self.send(|reply| Job::Stamp { files, options, events, reply })
     }
 
+    /// Textes (par ligne) et images d'origine d'une page, pour les modifier.
+    pub fn content(&self, src: SourceId, index: u16) -> Reply<Vec<ContentItem>> {
+        self.send(|reply| Job::Content { src, index, reply })
+    }
+
+    /// Image d'origine (PNG) de l'objet `object` de la page.
+    pub fn content_image(&self, src: SourceId, index: u16, object: u32) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::ContentImage { src, index, object, reply })
+    }
+
     pub fn search(&self, src: SourceId, query: String) -> Reply<Vec<SearchHit>> {
         self.send(|reply| Job::Search { src, query, reply })
     }
@@ -177,6 +192,8 @@ fn fail_all(rx: Receiver<Job>, e: String) {
             Job::Save { reply, .. } => drop(reply.send(f(&e))),
             Job::Stamp { reply, .. } => drop(reply.send(f(&e))),
             Job::Search { reply, .. } => drop(reply.send(f(&e))),
+            Job::Content { reply, .. } => drop(reply.send(f(&e))),
+            Job::ContentImage { reply, .. } => drop(reply.send(f(&e))),
             Job::Close(_) => {}
         }
     }
@@ -223,8 +240,16 @@ impl Worker {
             Job::Close(id) => {
                 self.docs.remove(&id);
             }
-            Job::Render { src, index, width, rotation, print, reply } => {
-                let _ = reply.send(self.render(src, index, width, rotation, print));
+            Job::Render { src, index, width, rotation, print, hidden, reply } => {
+                let _ = reply.send(self.render(src, index, width, rotation, print, &hidden));
+            }
+            Job::Content { src, index, reply } => {
+                let r = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into())).and_then(|d| content::page_content(d, index).map_err(EngineError::from_pdfium));
+                let _ = reply.send(r);
+            }
+            Job::ContentImage { src, index, object, reply } => {
+                let r = self.docs.get(&src).ok_or_else(|| "document fermé".to_string()).and_then(|d| content::object_image(d, index, object));
+                let _ = reply.send(r.map_err(EngineError::Failed));
             }
             Job::Compose { project, reply } => {
                 let r = compose::compose(self.pdfium, &self.docs, &project).and_then(|d| d.save_to_bytes().map_err(|e| e.to_string()));
@@ -274,7 +299,7 @@ impl Worker {
         }
     }
 
-    fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool) -> Result<Rendered, EngineError> {
+    fn render(&self, src: SourceId, index: u16, width: u32, rotation: crate::geometry::Rotation, print: bool, hidden: &[u32]) -> Result<Rendered, EngineError> {
         let doc = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into()))?;
         let page = doc.pages().get(index as i32).map_err(EngineError::from_pdfium)?;
         let config = PdfRenderConfig::new()
@@ -283,7 +308,11 @@ impl Worker {
             .render_form_data(true)
             .render_annotations(true)
             .use_print_quality(print);
-        let bitmap = page.render_with_config(&config).map_err(EngineError::from_pdfium)?;
+        // Objets d'origine modifiés : désactivés le temps du rendu, la source reste intacte.
+        content::set_hidden_active(&page, hidden, false);
+        let bitmap = page.render_with_config(&config);
+        content::set_hidden_active(&page, hidden, true);
+        let bitmap = bitmap.map_err(EngineError::from_pdfium)?;
         let rgba = bitmap.as_image().map_err(EngineError::from_pdfium)?.to_rgba8();
         let size = [rgba.width() as usize, rgba.height() as usize];
         Ok(Rendered { image: egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()) })

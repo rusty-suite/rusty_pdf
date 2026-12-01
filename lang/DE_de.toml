@@ -61,6 +61,8 @@ wrong = "Falsches Passwort"
 open = "Öffnen"
 
 [tool]
+content = "Inhalt bearbeiten"
+content_help = "Klicken Sie auf einen Text oder ein Bild des PDF, um es zu ändern: Der Text wird an Ort und Stelle bearbeitbar (ähnliche Schrift, gleiche Größe und Farbe), das Bild kann verschoben, skaliert oder gelöscht werden. Strg+Z stellt das Original wieder her."
 select = "Auswählen und verschieben"
 select_help = "Klicken Sie auf ein Element, um es auszuwählen, ziehen Sie es, um es zu verschieben, ziehen Sie an einer Ecke, um die Größe zu ändern."
 text = "Text"
@@ -405,3 +407,11 @@ failed = "Neues Fenster konnte nicht geöffnet werden"
 [tabs]
 close = "Schließen (Mittelklick)"
 new = "Neues leeres Dokument in einem Tab (Strg+N)"
+
+[content]
+edit_text = "Klicken, um diesen Text zu bearbeiten"
+edit_image = "Klicken, um dieses Bild zu verschieben, zu skalieren oder zu löschen"
+rotated = "Drehen Sie die Seite in ihre ursprüngliche Ausrichtung zurück, um ihren Inhalt zu bearbeiten."
+blank = "Eine leere Seite hat keinen ursprünglichen Inhalt: Verwenden Sie das Textwerkzeug."
+nothing = "Hier gibt es keinen Text und kein Bild des PDF."
+image_failed = "Dieses Bild konnte nicht gelesen werden"

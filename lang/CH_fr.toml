@@ -61,6 +61,8 @@ wrong = "Mot de passe incorrect"
 open = "Ouvrir"
 
 [tool]
+content = "Modifier le contenu"
+content_help = "Cliquez sur un texte ou une image du PDF pour le modifier : le texte devient modifiable sur place (police proche, même taille et couleur), l'image peut être déplacée, redimensionnée ou supprimée. Ctrl+Z rend l'original."
 select = "Sélectionner et déplacer"
 select_help = "Cliquez sur un élément pour le sélectionner, faites-le glisser pour le déplacer, tirez un coin pour le redimensionner."
 text = "Texte"
@@ -405,3 +407,11 @@ failed = "Impossible d'ouvrir une nouvelle fenêtre"
 [tabs]
 close = "Fermer (clic du milieu)"
 new = "Nouveau document vierge dans un onglet (Ctrl+N)"
+
+[content]
+edit_text = "Cliquer pour modifier ce texte"
+edit_image = "Cliquer pour déplacer, redimensionner ou supprimer cette image"
+rotated = "Remettez la page dans son orientation d'origine pour modifier son contenu."
+blank = "Une page vierge n'a pas de contenu d'origine : utilisez l'outil Texte."
+nothing = "Aucun texte ni image du PDF à cet endroit."
+image_failed = "Impossible de lire cette image"

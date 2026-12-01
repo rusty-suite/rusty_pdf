@@ -40,6 +40,12 @@ pub fn compose(pdfium: &'static Pdfium, docs: &Docs, project: &Project) -> Resul
                 let file_rot = doc.pages().get(index as i32).map_err(err)?.rotation().map(draw::rotation_of).unwrap_or_default();
                 let total = file_rot.add(page_ref.rotation);
                 out.pages_mut().copy_page_from_document(doc, index as i32, at).map_err(err)?;
+                if !page_ref.hidden.is_empty() {
+                    // Objets d'origine modifiés : retirés de la copie (remplacés par les
+                    // éléments ajoutés). Page rouverte ensuite, comme après toute transformation.
+                    let mut copy = out.pages().get(at).map_err(err)?;
+                    super::content::remove_hidden(&mut copy, &page_ref.hidden).map_err(err)?;
+                }
                 let mut page = out.pages().get(at).map_err(err)?;
                 match page_ref.size {
                     // Format imposé : tout le contenu est tourné, réduit et centré dans le

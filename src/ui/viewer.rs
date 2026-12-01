@@ -18,6 +18,8 @@ use std::sync::Arc;
 pub enum Tool {
     #[default]
     Select,
+    /// Modifier les textes et images d'origine du PDF (voir `content_edit`).
+    EditContent,
     Text,
     Image,
     Rectangle,
@@ -29,8 +31,9 @@ pub enum Tool {
 }
 
 /// Outils : (outil, icône, clé de langue).
-pub const TOOLS: [(Tool, &str, &str); 9] = [
+pub const TOOLS: [(Tool, &str, &str); 10] = [
     (Tool::Select, icons::SELECT, "tool.select"),
+    (Tool::EditContent, icons::CONTENT_EDIT, "tool.content"),
     (Tool::Text, icons::TEXT, "tool.text"),
     (Tool::Image, icons::IMAGE, "tool.image"),
     (Tool::Rectangle, icons::RECTANGLE, "tool.rectangle"),
@@ -119,6 +122,8 @@ pub struct ViewerState {
     pub batch: Option<ImageBatch>,
     /// Tailles estimées des images compressées (panneau des propriétés).
     pub size_estimates: super::props::SizeEstimates,
+    /// Contenu d'origine des pages (outil « Modifier le contenu »).
+    pub content: super::content_edit::ContentState,
 }
 
 impl Default for ViewerState {
@@ -146,6 +151,7 @@ impl Default for ViewerState {
             visible_pages: vec![],
             batch: None,
             size_estimates: Default::default(),
+            content: Default::default(),
         }
     }
 }
@@ -186,6 +192,7 @@ pub fn natural_size(image: &ImageData, room: (f32, f32)) -> (f32, f32) {
 
 /// Image chargée, résultats de recherche arrivés.
 pub fn poll(app: &mut App) {
+    super::content_edit::poll(app);
     // Lot d'images lu : posé sur sa page.
     if let Some(loaded) = app.viewer.batch.as_ref().and_then(|b| b.rx.try_recv().ok()) {
         let batch = app.viewer.batch.take().unwrap();
@@ -790,6 +797,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     let cursor = match tool {
         Tool::Select => egui::CursorIcon::Default,
         Tool::Text => egui::CursorIcon::Text,
+        Tool::EditContent => egui::CursorIcon::PointingHand,
         _ => egui::CursorIcon::Crosshair,
     };
     let resp = resp.on_hover_cursor(cursor);
@@ -803,6 +811,16 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     let p = geom.to_page(pos);
     let (pw, ph) = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
     let p = (p.0.clamp(0.0, pw), p.1.clamp(0.0, ph));
+
+    if tool == Tool::EditContent {
+        if resp.clicked() {
+            app.viewer.current = i;
+            super::content_edit::click(app, i, p);
+        } else if resp.hovered() {
+            super::content_edit::hover(app, ui, i, geom, p);
+        }
+        return;
+    }
 
     if resp.drag_started() {
         app.viewer.current = i;

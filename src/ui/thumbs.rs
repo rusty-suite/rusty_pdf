@@ -16,6 +16,8 @@ struct Key {
     index: u16,
     rotation: Rotation,
     width: u32,
+    /// Empreinte des objets d'origine masqués (contenu modifié) : autre rendu.
+    hidden: u64,
 }
 
 /// Mémoire maximale des pages rendues (octets RVBA).
@@ -42,19 +44,25 @@ fn bucket(px: f32) -> u32 {
 
 impl Thumbs {
     /// Texture de la page, demandée si besoin. Renvoie la meilleure version disponible.
-    pub fn page(&mut self, ctx: &egui::Context, engine: &Engine, src: SourceId, index: u16, rotation: Rotation, width_px: f32) -> Option<egui::TextureHandle> {
-        let key = Key { src, index, rotation, width: bucket(width_px) };
+    pub fn page(&mut self, ctx: &egui::Context, engine: &Engine, src: SourceId, index: u16, rotation: Rotation, width_px: f32, hidden: &[u32]) -> Option<egui::TextureHandle> {
+        let hidden_key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            hidden.hash(&mut h);
+            if hidden.is_empty() { 0 } else { h.finish() }
+        };
+        let key = Key { src, index, rotation, width: bucket(width_px), hidden: hidden_key };
         let frame = self.frame;
         if let Some((tex, used)) = self.pages.get_mut(&key) {
             *used = frame;
             return Some(tex.clone());
         }
         if !self.pending.contains_key(&key) && !self.failed.contains(&key) && self.pending.len() < MAX_PENDING {
-            self.pending.insert(key, engine.render(src, index, key.width, rotation));
+            self.pending.insert(key, engine.render(src, index, key.width, rotation, hidden.to_vec()));
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
         // En attendant : la plus proche des versions déjà rendues de cette page.
-        self.pages.iter_mut().filter(|(k, _)| k.src == src && k.index == index && k.rotation == rotation).min_by_key(|(k, _)| k.width.abs_diff(key.width)).map(
+        self.pages.iter_mut().filter(|(k, _)| k.src == src && k.index == index && k.rotation == rotation && k.hidden == hidden_key).min_by_key(|(k, _)| k.width.abs_diff(key.width)).map(
             |(_, (tex, used))| {
                 *used = frame;
                 tex.clone()
