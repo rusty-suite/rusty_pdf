@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.10.1] - 2026-12-01
+
 ### Modifié
 - « Modifier le contenu » devient un mode : l'outil reste actif après chaque modification et se quitte d'un nouveau clic sur son bouton. Pendant ce mode, un texte déjà modifié se réécrit d'un clic, un élément se déplace ou se redimensionne directement.
 
