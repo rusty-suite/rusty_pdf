@@ -53,7 +53,7 @@ pub fn paint_page(ui: &egui::Ui, painter: &Painter, geom: PageGeom, page: &PageR
             geom.rect
         };
         let ppp = ctx.pixels_per_point();
-        if let Some(tex) = thumbs.page(ctx, engine, src, index, page.rotation, content.width() * ppp) {
+        if let Some(tex) = thumbs.page(ctx, engine, src, index, page.rotation, content.width() * ppp, &page.hidden) {
             painter.with_clip_rect(geom.rect.intersect(painter.clip_rect())).image(tex.id(), content, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         } else {
             painter.text(geom.rect.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), Color32::GRAY);

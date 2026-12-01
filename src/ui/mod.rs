@@ -1,5 +1,6 @@
 //! Écrans de Rusty PDF et éléments partagés.
 
+pub mod content_edit;
 pub mod convert;
 pub mod dialogs;
 pub mod merge;
@@ -43,6 +44,7 @@ pub mod icons {
     pub const ROTATE_LEFT: &str = ph::ARROW_COUNTER_CLOCKWISE;
     pub const ROTATE_RIGHT: &str = ph::ARROW_CLOCKWISE;
     pub const SELECT: &str = ph::CURSOR;
+    pub const CONTENT_EDIT: &str = ph::PENCIL;
     pub const TEXT: &str = ph::TEXT_T;
     pub const IMAGE: &str = ph::IMAGE;
     pub const RECTANGLE: &str = ph::RECTANGLE;
