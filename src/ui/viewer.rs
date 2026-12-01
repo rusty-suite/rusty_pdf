@@ -419,7 +419,9 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
         ui.separator();
         for (tool, icon, key) in TOOLS {
             if toggle_icon(ui, app.viewer.tool == tool, icon, &l.t(key)).clicked() {
-                set_tool(app, tool);
+                // « Modifier le contenu » est un mode : un second clic sur son bouton le quitte.
+                let next = if tool == Tool::EditContent && app.viewer.tool == Tool::EditContent { Tool::Select } else { tool };
+                set_tool(app, next);
             }
         }
         ui.separator();
@@ -812,15 +814,46 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     let (pw, ph) = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
     let p = (p.0.clamp(0.0, pw), p.1.clamp(0.0, ph));
 
-    if tool == Tool::EditContent {
-        if resp.clicked() {
+    // Outil « Modifier le contenu » : il reste actif jusqu'à un nouveau clic sur son bouton.
+    // Un élément déjà modifié ou ajouté (ou une poignée de l'élément choisi) se manipule
+    // comme avec la sélection : clic pour réécrire un texte, glisser pour déplacer.
+    let tool = if tool == Tool::EditContent {
+        let page = &app.doc.as_ref().unwrap().project.pages[i];
+        let on_handle = app
+            .viewer
+            .selected
+            .filter(|(pg, _)| *pg == i)
+            .and_then(|(_, oi)| page.overlays.get(oi))
+            .is_some_and(|o| handles(o, geom.rect(o.bounds())).iter().any(|(_, hp)| hp.distance(pos) <= HANDLE * 1.5));
+        let hit = hit_test(page, p, 3.0 / geom.scale);
+        if resp.clicked() && !on_handle {
             app.viewer.current = i;
-            super::content_edit::click(app, i, p);
-        } else if resp.hovered() {
-            super::content_edit::hover(app, ui, i, geom, p);
+            match hit {
+                // Texte déjà modifié : saisie tout de suite, au point cliqué.
+                Some(oi) if matches!(page.overlays[oi], Overlay::Text { .. }) => {
+                    let at = match &page.overlays[oi] {
+                        Overlay::Text { rect, text } => Some(crate::richtext::layout(text, rect.w).hit(p.0 - rect.x, p.1 - rect.y)),
+                        _ => None,
+                    };
+                    app.viewer.select(Some((i, oi)));
+                    text_edit::start(app, i, oi, at);
+                }
+                Some(oi) => app.viewer.select(Some((i, oi))),
+                None => super::content_edit::click(app, i, p),
+            }
+            return;
         }
-        return;
-    }
+        if app.viewer.drag.is_some() || on_handle || hit.is_some() {
+            Tool::Select
+        } else {
+            if resp.hovered() {
+                super::content_edit::hover(app, ui, i, geom, p);
+            }
+            return;
+        }
+    } else {
+        tool
+    };
 
     if resp.drag_started() {
         app.viewer.current = i;
