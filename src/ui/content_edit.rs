@@ -1,5 +1,7 @@
 //! Outil « Modifier le contenu » : changer les textes et images d'origine d'un PDF ouvert.
 //!
+//! Mode : l'outil reste actif jusqu'à un nouveau clic sur son bouton.
+//!
 //! Survol : le texte (par ligne) ou l'image d'origine sous la souris est encadré. Clic :
 //! - texte : remplacé par une zone de texte équivalente (même place, police proche, même
 //!   taille et couleur), aussitôt en saisie ;
@@ -14,7 +16,6 @@
 
 use super::page_view::PageGeom;
 use super::text_edit;
-use super::viewer::Tool;
 use crate::app::App;
 use crate::engine::{ContentItem, ContentKind, Reply};
 use crate::fonts::{self, Family, FontKey};
@@ -120,7 +121,8 @@ pub fn click(app: &mut App, i: usize, p: (f32, f32)) {
     };
     let Some(items) = items_of(app, key) else { return };
     let Some(it) = item_at(&page, &items, &app.sources, p).cloned() else {
-        app.toasts.push(Tone::Info, app.lang.t("content.nothing"), String::new());
+        // Clic dans le vide : fin de la saisie en cours, l'outil reste actif.
+        app.viewer.select(None);
         return;
     };
     let (r, scale) = item_rect(&page, &app.sources, it.rect);
@@ -137,7 +139,7 @@ pub fn click(app: &mut App, i: usize, p: (f32, f32)) {
             let h = text_edit::fit_height(&rich, w);
             let rect = Rect::new(r.x, r.y + r.h / 2.0 - h / 2.0, w, h);
             let idx = replace(app, i, &it.objects, Overlay::Text { rect, text: rich });
-            app.viewer.tool = Tool::Select;
+            // L'outil reste actif (mode) : on modifie le texte suivant d'un simple clic.
             app.viewer.select(Some((i, idx)));
             text_edit::start(app, i, idx, None);
         }
@@ -187,7 +189,6 @@ pub fn poll(app: &mut App) {
         Ok(img) => {
             let overlay = Overlay::Image { rect: pending.rect, image: Arc::new(img), keep_ratio: true, compression: None };
             let idx = replace(app, i, &pending.objects, overlay);
-            app.viewer.tool = Tool::Select;
             app.viewer.select(Some((i, idx)));
         }
         Err(e) => {
