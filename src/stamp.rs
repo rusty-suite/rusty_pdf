@@ -1,6 +1,7 @@
 //! Annotation récursive (fonction historique de Rusty PDF Manager) : apposer le même
-//! texte (« REÇU LE {date} », un numéro, un nom…) sur tous les PDF d'un dossier et de ses
-//! sous-dossiers, à une position qui s'adapte au format de chaque page.
+//! texte (« REÇU LE {date} », un numéro, un nom…) sur plusieurs PDF : fichiers choisis un
+//! par un, tous ceux d'un dossier, ou d'un dossier et de tous ses sous-dossiers. La
+//! position s'adapte au format de chaque page.
 //!
 //! Ce module décide *quoi* écrire et *où* ; le moteur écrit (voir `engine::stamp_file`).
 //! Le texte est intégré au contenu de la page : il s'affiche et s'imprime partout.
@@ -56,6 +57,22 @@ impl Scope {
     }
 }
 
+/// D'où viennent les PDF à annoter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SourceMode {
+    /// Fichiers choisis (boîte de dialogue ou glisser-déposer), où qu'ils soient.
+    Files,
+    /// Les PDF d'un dossier, sans ses sous-dossiers.
+    Folder,
+    /// Les PDF d'un dossier et de tous ses sous-dossiers.
+    #[default]
+    Tree,
+}
+
+impl SourceMode {
+    pub const ALL: [SourceMode; 3] = [SourceMode::Files, SourceMode::Folder, SourceMode::Tree];
+}
+
 /// Où écrire les fichiers annotés.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Output {
@@ -86,8 +103,18 @@ pub struct StampOptions {
     pub frame: bool,
     /// Fond derrière le texte (masque ce qui est dessous).
     pub background: Option<Color>,
+    /// Ancien réglage (« inclure les sous-dossiers »), lu pour les réglages déjà
+    /// enregistrés ; remplacé par `source`.
+    #[serde(default = "yes")]
     pub recursive: bool,
+    /// Fichiers choisis, un dossier, ou un dossier et ses sous-dossiers.
+    #[serde(default)]
+    pub source: SourceMode,
     pub output: Output,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for StampOptions {
@@ -101,6 +128,7 @@ impl Default for StampOptions {
             frame: true,
             background: None,
             recursive: true,
+            source: SourceMode::Tree,
             output: Output::default(),
         }
     }
@@ -177,6 +205,32 @@ pub fn scan(root: &Path, recursive: bool) -> Vec<PathBuf> {
     files
 }
 
+/// Plus proche dossier commun à des fichiers choisis un par un : base des sous-dossiers
+/// reproduits dans le dossier de sortie.
+pub fn common_root(files: &[PathBuf]) -> PathBuf {
+    let mut iter = files.iter().filter_map(|f| f.parent());
+    let Some(first) = iter.next() else {
+        return PathBuf::new();
+    };
+    let mut root = first.to_path_buf();
+    for dir in iter {
+        while !dir.starts_with(&root) {
+            if !root.pop() {
+                return PathBuf::new();
+            }
+        }
+    }
+    root
+}
+
+/// PDF parmi des chemins déposés ou choisis (les dossiers sont ignorés), sans doublon.
+pub fn pdf_files(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file() && p.extension().map(|x| x.eq_ignore_ascii_case("pdf")).unwrap_or(false)).collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// Fichier produit pour `input` (trouvé sous `root`).
 pub fn output_path(input: &Path, root: &Path, output: &Output) -> PathBuf {
     match output {
@@ -230,6 +284,23 @@ mod tests {
         // Décalage trop grand : le tampon reste dans la page.
         let r = place(Anchor::BottomRight, (500.0, 500.0), (200.0, 200.0), (50.0, 10.0));
         assert!(r.x >= 0.0 && r.y >= 0.0);
+    }
+
+    #[test]
+    fn common_root_of_chosen_files() {
+        let files = vec![PathBuf::from("/a/b/c/x.pdf"), PathBuf::from("/a/b/y.pdf"), PathBuf::from("/a/b/d/z.pdf")];
+        assert_eq!(common_root(&files), PathBuf::from("/a/b"));
+        assert_eq!(common_root(&[PathBuf::from("/a/x.pdf")]), PathBuf::from("/a"));
+        assert_eq!(common_root(&[]), PathBuf::new());
+    }
+
+    #[test]
+    fn old_settings_without_source_still_load() {
+        // Réglages d'une version précédente (TOML, sans le champ « source »).
+        let text = toml::to_string(&StampOptions::default()).unwrap();
+        let old: String = text.lines().filter(|l| !l.starts_with("source")).collect::<Vec<_>>().join("\n");
+        let o: StampOptions = toml::from_str(&old).unwrap();
+        assert_eq!(o.source, SourceMode::Tree);
     }
 
     #[test]

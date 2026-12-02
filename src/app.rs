@@ -214,10 +214,8 @@ pub struct TabSlot {
 /// Action reprise une fois la question des modifications réglée.
 #[derive(Clone, Debug)]
 pub enum AfterSave {
-    /// Fermer l'onglet actif.
+    /// Fermer l'onglet actif (la fenêtre ne ferme plus que le document affiché).
     Close,
-    /// Quitter (onglet par onglet, voir `continue_after`).
-    Quit,
 }
 
 /// Enregistrement en cours.
@@ -273,6 +271,11 @@ impl raw_window_handle::HasDisplayHandle for ParentWindow {
 }
 
 pub struct App {
+    /// Touche F1 : fenêtre d'aide, étiquettes de raccourcis (kit).
+    pub key_help: ui_kit::KeyHelp,
+    /// Signature du programme (vérifiée au démarrage, affichée dans À propos).
+    pub signature: ui_kit::SignatureBadge,
+    signature_rx: Option<mpsc::Receiver<ui_kit::SignatureBadge>>,
     pub lang: Lang,
     pub work_dir: PathBuf,
     pub settings: Settings,
@@ -360,6 +363,9 @@ impl App {
             toasts: ui_kit::Toasts::default(),
             zones: ui_kit::Zones::default(),
             show_language: false,
+            key_help: ui_kit::KeyHelp::default(),
+            signature: ui_kit::SignatureBadge::Checking,
+            signature_rx: Some(spawn_signature_check()),
             show_settings: false,
             show_default_prompt: false,
             explorer_default: None,
@@ -594,6 +600,11 @@ impl App {
         }
     }
 
+    /// Un document est-il ouvert (onglet actif ou onglet mis de côté) ?
+    pub fn has_open_document(&self) -> bool {
+        self.doc.is_some() || self.tabs.iter().any(|t| t.parked.is_some())
+    }
+
     /// Ferme le document de l'onglet actif (sans question), libère ses sources et affiche
     /// l'onglet voisin.
     pub fn close_document(&mut self) {
@@ -673,13 +684,6 @@ impl App {
             .collect()
     }
 
-    /// Premier onglet avec des modifications non enregistrées (l'actif d'abord).
-    pub fn first_dirty_tab(&self) -> Option<usize> {
-        if self.doc.as_ref().is_some_and(|d| d.dirty) {
-            return Some(self.active_tab);
-        }
-        self.tabs.iter().position(|t| t.parked.as_ref().is_some_and(|p| p.doc.dirty))
-    }
 
     /// Fermer l'onglet `i` : affiché d'abord, puis question si des modifications ne sont
     /// pas enregistrées.
@@ -791,24 +795,9 @@ impl App {
     }
 
     /// Reprend l'action suspendue par la question des modifications.
-    pub fn continue_after(&mut self, ctx: &egui::Context, after: AfterSave) {
+    pub fn continue_after(&mut self, after: AfterSave) {
         match after {
             AfterSave::Close => self.close_document(),
-            AfterSave::Quit => {
-                // Onglet réglé (enregistré ou abandonné) : fermé, puis l'onglet suivant
-                // avec des modifications ; la fenêtre se ferme quand il n'en reste plus.
-                self.close_document();
-                match self.first_dirty_tab() {
-                    Some(i) => {
-                        self.switch_tab(i);
-                        self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
-                    }
-                    None => {
-                        self.allow_close = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                }
-            }
         }
     }
 
@@ -882,7 +871,7 @@ impl App {
                     self.toasts.push(Tone::Success, self.lang.t("save.done"), name);
                     self.logo.finish(true, now);
                     if let SaveKind::ThenContinue(AfterSaveBox(after)) = s.kind {
-                        self.continue_after(ctx, after);
+                        self.continue_after(after);
                     }
                 }
                 Err(e) => {
@@ -1084,15 +1073,34 @@ impl App {
         };
         let (dir, ua) = (self.work_dir.clone(), user_agent());
         let checksum_text = self.lang.t("kit.update_checksum");
+        let unsigned_text = self.lang.t("kit.update_unsigned");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let r = update::install(&release, VERSION, &dir, &ua).map_err(|e| match e {
                 update::UpdateError::Checksum => checksum_text,
+                update::UpdateError::Unsigned => unsigned_text,
                 other => other.to_string(),
             });
             let _ = tx.send(r);
         });
         self.install_rx = Some(rx);
+    }
+
+    /// « Exporter le journal » (À propos) : dossier personnel et nom du compte masqués.
+    pub fn export_log(&mut self) {
+        let name = format!("{APP_ID}-journal.log");
+        let Some(dest) = self.file_dialog().set_file_name(&name).add_filter("Log", &["log", "txt"]).save_file() else {
+            return;
+        };
+        let log = self.work_dir.join(format!("{APP_ID}.log"));
+        match rusty_core::journal::export(&log, &dest) {
+            Ok(()) => {
+                self.toasts.push(Tone::Success, self.lang.t("kit.log_exported"), dest.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("kit.log_exported"), e.to_string());
+            }
+        }
     }
 
     pub fn app_info(&self) -> ui_kit::AppInfo {
@@ -1111,6 +1119,8 @@ impl App {
         }
         ui::settings::show(self, ctx);
         ui::settings::default_prompt(self, ctx);
+        let rows = crate::keys::help_rows(&lang);
+        ui_kit::help_window(ctx, &mut self.key_help, &tr, &rows);
         if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {
             let installing = self.install_rx.is_some();
             if ui_kit::update_window(ctx, &mut self.show_update, &tr, &v, installing) == ui_kit::UpdateChoice::Install && !installing {
@@ -1164,6 +1174,21 @@ impl App {
     }
 }
 
+/// Signature de l'exécutable, lue en arrière-plan au démarrage.
+fn spawn_signature_check() -> mpsc::Receiver<ui_kit::SignatureBadge> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        use rusty_core::signature::{check_self, Signature};
+        let badge = match check_self() {
+            Signature::Trusted { signer, timestamped } => ui_kit::SignatureBadge::Signed { signer, timestamped },
+            Signature::Unknown(_) if !cfg!(windows) => ui_kit::SignatureBadge::Unsupported,
+            _ => ui_kit::SignatureBadge::NotSigned,
+        };
+        let _ = tx.send(badge);
+    });
+    rx
+}
+
 impl eframe::App for App {
     /// Fermeture normale : un document sans modification en attente n'a plus de copie
     /// à garder. Avec des modifications (fermeture forcée, mise à jour), la copie reste et
@@ -1181,17 +1206,22 @@ impl eframe::App for App {
         }
         let now = ctx.input(|i| i.time);
         self.zones.begin_frame(ctx);
+        self.key_help.begin_frame(ctx);
+        if let Some(sig) = self.signature_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.signature = sig;
+            self.signature_rx = None;
+        }
         self.poll_kit(ctx);
         self.poll_work(ctx, now);
         self.shortcuts(ctx);
 
-        // Fermeture de la fenêtre avec des modifications : question d'abord.
-        // (tous les onglets : celui qui a des modifications est affiché avant la question).
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if let Some(i) = self.first_dirty_tab() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.switch_tab(i);
-                self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
+        // Bouton de fermeture de la fenêtre (ou Alt+F4) : avec un document ouvert, il ne
+        // ferme que ce document (question s'il a des modifications) et le programme reste
+        // ouvert, même pour le dernier document. Sans document, il ferme le programme.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.has_open_document() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.confirm.is_none() {
+                self.request_close_document();
             }
         }
 

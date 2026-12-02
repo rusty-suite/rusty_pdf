@@ -8,6 +8,20 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.11.0] - 2026-12-02
+
+### Ajouté
+- Annotation récursive : trois sources au choix, en vignettes : **fichiers** choisis un par un (boîte de dialogue ou glisser-déposer, où qu'ils soient), **dossier** (sans ses sous-dossiers) ou **arborescence** (dossier et tous ses sous-dossiers).
+- Touche F1 : appui court, fenêtre des raccourcis clavier ; F1 maintenue, le bouton survolé affiche son raccourci.
+- Paramètres, À propos : signature numérique du programme (sceau officiel de Rusty Suite) et bouton « Exporter le journal » (dossier personnel et nom du compte masqués).
+
+### Modifié
+- Annotation récursive : écran refait selon la charte, en cartes (sources, texte, position, sortie), variables en pastilles au libellé clair, actions alignées à droite, presque plus de texte libre.
+- Kit de la suite v0.9.0 : une mise à jour non signée par Rusty Suite est refusée.
+
+### Corrigé
+- Le bouton de fermeture de la fenêtre (ou Alt+F4) ne ferme plus tout le programme quand un document est ouvert : il ferme ce document (question s'il a des modifications) et le programme reste ouvert, même pour le dernier document.
+
 ## [0.10.1] - 2026-12-01
 
 ### Modifié
