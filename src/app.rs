@@ -214,10 +214,8 @@ pub struct TabSlot {
 /// Action reprise une fois la question des modifications réglée.
 #[derive(Clone, Debug)]
 pub enum AfterSave {
-    /// Fermer l'onglet actif.
+    /// Fermer l'onglet actif (la fenêtre ne ferme plus que le document affiché).
     Close,
-    /// Quitter (onglet par onglet, voir `continue_after`).
-    Quit,
 }
 
 /// Enregistrement en cours.
@@ -594,6 +592,11 @@ impl App {
         }
     }
 
+    /// Un document est-il ouvert (onglet actif ou onglet mis de côté) ?
+    pub fn has_open_document(&self) -> bool {
+        self.doc.is_some() || self.tabs.iter().any(|t| t.parked.is_some())
+    }
+
     /// Ferme le document de l'onglet actif (sans question), libère ses sources et affiche
     /// l'onglet voisin.
     pub fn close_document(&mut self) {
@@ -673,13 +676,6 @@ impl App {
             .collect()
     }
 
-    /// Premier onglet avec des modifications non enregistrées (l'actif d'abord).
-    pub fn first_dirty_tab(&self) -> Option<usize> {
-        if self.doc.as_ref().is_some_and(|d| d.dirty) {
-            return Some(self.active_tab);
-        }
-        self.tabs.iter().position(|t| t.parked.as_ref().is_some_and(|p| p.doc.dirty))
-    }
 
     /// Fermer l'onglet `i` : affiché d'abord, puis question si des modifications ne sont
     /// pas enregistrées.
@@ -791,24 +787,9 @@ impl App {
     }
 
     /// Reprend l'action suspendue par la question des modifications.
-    pub fn continue_after(&mut self, ctx: &egui::Context, after: AfterSave) {
+    pub fn continue_after(&mut self, after: AfterSave) {
         match after {
             AfterSave::Close => self.close_document(),
-            AfterSave::Quit => {
-                // Onglet réglé (enregistré ou abandonné) : fermé, puis l'onglet suivant
-                // avec des modifications ; la fenêtre se ferme quand il n'en reste plus.
-                self.close_document();
-                match self.first_dirty_tab() {
-                    Some(i) => {
-                        self.switch_tab(i);
-                        self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
-                    }
-                    None => {
-                        self.allow_close = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                }
-            }
         }
     }
 
@@ -882,7 +863,7 @@ impl App {
                     self.toasts.push(Tone::Success, self.lang.t("save.done"), name);
                     self.logo.finish(true, now);
                     if let SaveKind::ThenContinue(AfterSaveBox(after)) = s.kind {
-                        self.continue_after(ctx, after);
+                        self.continue_after(after);
                     }
                 }
                 Err(e) => {
@@ -1185,13 +1166,13 @@ impl eframe::App for App {
         self.poll_work(ctx, now);
         self.shortcuts(ctx);
 
-        // Fermeture de la fenêtre avec des modifications : question d'abord.
-        // (tous les onglets : celui qui a des modifications est affiché avant la question).
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if let Some(i) = self.first_dirty_tab() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.switch_tab(i);
-                self.confirm = Some(Confirm::Unsaved(AfterSave::Quit));
+        // Bouton de fermeture de la fenêtre (ou Alt+F4) : avec un document ouvert, il ne
+        // ferme que ce document (question s'il a des modifications) et le programme reste
+        // ouvert, même pour le dernier document. Sans document, il ferme le programme.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.has_open_document() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.confirm.is_none() {
+                self.request_close_document();
             }
         }
 

@@ -192,7 +192,7 @@ fn confirm(app: &mut App, ctx: &egui::Context) {
             if let Some(d) = app.doc.as_mut() {
                 d.dirty = false;
             }
-            app.continue_after(ctx, after);
+            app.continue_after(after);
         }
         (Confirm::Dropped(files), 1) => {
             let at = app.viewer.current + 1;
