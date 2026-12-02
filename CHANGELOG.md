@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.11.0] - 2026-12-02
+
 ### Ajouté
 - Annotation récursive : trois sources au choix, en vignettes : **fichiers** choisis un par un (boîte de dialogue ou glisser-déposer, où qu'ils soient), **dossier** (sans ses sous-dossiers) ou **arborescence** (dossier et tous ses sous-dossiers).
 - Touche F1 : appui court, fenêtre des raccourcis clavier ; F1 maintenue, le bouton survolé affiche son raccourci.
