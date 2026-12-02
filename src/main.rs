@@ -15,6 +15,7 @@ mod engine;
 mod explorer;
 mod fonts;
 mod geometry;
+mod keys;
 mod lang;
 mod model;
 mod paper;

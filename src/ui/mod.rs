@@ -131,27 +131,27 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
         if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &l.t("toolbar.close")).clicked() {
             a = ToolbarAction::Close;
         }
-        if ui_kit::icon_button(ui, icons::PRINT, &l.t("toolbar.print")).clicked() {
+        if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::PRINT, &l.t("toolbar.print")), crate::keys::PRINT).clicked() {
             a = ToolbarAction::Print;
         }
         ui.add_enabled_ui(!app.is_saving(), |ui| {
-            if ui_kit::icon_button(ui, icons::SAVE, &l.t("toolbar.save_as")).clicked() {
+            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::SAVE, &l.t("toolbar.save_as")), crate::keys::SAVE_AS).clicked() {
                 a = ToolbarAction::SaveAs;
             }
             let dirty = app.doc.as_ref().map(|d| d.dirty).unwrap_or(false);
-            if ui_kit::button_icon(ui, icons::SAVE, &l.t("toolbar.save"), if dirty { ButtonKind::Primary } else { ButtonKind::Secondary }).clicked() {
+            if ui_kit::shortcut_hint(ui_kit::button_icon(ui, icons::SAVE, &l.t("toolbar.save"), if dirty { ButtonKind::Primary } else { ButtonKind::Secondary }), crate::keys::SAVE).clicked() {
                 a = ToolbarAction::Save;
             }
         });
         ui.separator();
     }
-    if ui_kit::icon_button(ui, icons::NEW, &l.t("toolbar.new")).clicked() {
+    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::NEW, &l.t("toolbar.new")), crate::keys::NEW).clicked() {
         a = ToolbarAction::New;
     }
-    if ui_kit::icon_button(ui, icons::OPEN, &l.t("toolbar.open")).clicked() {
+    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::OPEN, &l.t("toolbar.open")), crate::keys::OPEN).clicked() {
         a = ToolbarAction::Open;
     }
-    if ui_kit::icon_button(ui, ui_kit::icons::phosphor::APP_WINDOW, &l.t("toolbar.new_window")).clicked() {
+    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::phosphor::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
         a = ToolbarAction::NewWindow;
     }
     a
