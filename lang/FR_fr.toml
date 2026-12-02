@@ -414,3 +414,7 @@ edit_image = "Cliquer pour déplacer, redimensionner ou supprimer cette image"
 rotated = "Remettez la page dans son orientation d'origine pour modifier son contenu."
 blank = "Une page vierge n'a pas de contenu d'origine : utilisez l'outil Texte."
 image_failed = "Impossible de lire cette image"
+
+[keys]
+undo = "Annuler"
+redo = "Rétablir"

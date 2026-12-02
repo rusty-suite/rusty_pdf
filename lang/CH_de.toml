@@ -414,3 +414,7 @@ edit_image = "Klicken, um dieses Bild zu verschieben, zu skalieren oder zu lösc
 rotated = "Drehen Sie die Seite in ihre ursprüngliche Ausrichtung zurück, um ihren Inhalt zu bearbeiten."
 blank = "Eine leere Seite hat keinen ursprünglichen Inhalt: Verwenden Sie das Textwerkzeug."
 image_failed = "Dieses Bild konnte nicht gelesen werden"
+
+[keys]
+undo = "Rückgängig"
+redo = "Wiederholen"

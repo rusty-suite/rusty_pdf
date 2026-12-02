@@ -414,3 +414,7 @@ edit_image = "Click to move, resize or delete this image"
 rotated = "Rotate the page back to its original orientation to edit its content."
 blank = "A blank page has no original content: use the Text tool."
 image_failed = "Could not read this image"
+
+[keys]
+undo = "Undo"
+redo = "Redo"

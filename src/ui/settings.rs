@@ -26,6 +26,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let is_default = *app.explorer_default.get_or_insert_with(|| crate::explorer::pdf_type(&app.lang).is_default());
     let (mut ex_open, mut ex_convert, mut make_default) = (app.settings.explorer_open, app.settings.explorer_convert, false);
     let mut compression = app.settings.image_compression;
+    let signature = app.signature.clone();
+    let mut export_log = false;
     ui_kit::dialog(
         ctx,
         "settings",
@@ -129,10 +131,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     };
                     info_row(ui, &lang.t("settings.office"), &office_text);
                 });
+                ui.add_space(tk::SPACE_2);
+                // Signature du programme (sceau officiel) et export du journal (kit).
+                if ui_kit::signature_section(ui, &|k| lang.t(k), &signature) {
+                    export_log = true;
+                }
             });
         },
         |_| {},
     );
+    if export_log {
+        app.export_log();
+    }
     if check_updates != app.settings.common.check_updates {
         app.settings.common.check_updates = check_updates;
         app.save_settings();
