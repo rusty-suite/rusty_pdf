@@ -78,9 +78,19 @@ line_help = "Tirez du début à la fin du trait."
 highlight = "Surligner"
 highlight_help = "Tirez sur un passage pour le surligner (la couleur se mélange au texte)."
 whiteout = "Masquer"
-whiteout_help = "Tirez sur un passage pour le cacher sous du blanc. Pour corriger un texte : masquez-le, puis écrivez par-dessus."
+whiteout_help = "Cache ou efface : rectangle, rond, stylo effaceur, ou clic sur un texte ou une image du PDF pour le retirer du fichier."
 ink = "Main levée"
 ink_help = "Dessinez à main levée : signature, note manuscrite, cercle autour d'un passage."
+whiteout_mode = "Forme"
+whiteout_width = "Épaisseur"
+whiteout_rect = "Rectangle"
+whiteout_rect_help = "Tirez un rectangle : ce qui est dessous est caché sous du blanc."
+whiteout_ellipse = "Rond"
+whiteout_ellipse_help = "Tirez un rond ou une ellipse : ce qui est dessous est caché sous du blanc."
+whiteout_brush = "Stylo effaceur"
+whiteout_brush_help = "Passez sur ce qu'il faut effacer, comme avec une gomme (trait blanc)."
+whiteout_content = "Texte ou image"
+whiteout_content_help = "Cliquez sur une ligne de texte ou une image du PDF : elle est retirée du fichier, pas seulement cachée."
 
 [viewer]
 drop_image = "Déposer pour insérer l'image ici"
@@ -183,6 +193,8 @@ apply_format_help = "Les pages sélectionnées prennent ce format ; leur contenu
 original_size = "Taille d'origine"
 thumb_size = "Taille des miniatures"
 selected = "{count} page(s) sélectionnée(s) sur {total}"
+insert_blank_above = "Insérer une page vierge au-dessus"
+insert_blank_below = "Insérer une page vierge en dessous"
 
 [merge]
 title = "Fusionner des PDF"
@@ -430,6 +442,8 @@ edit_image = "Cliquer pour déplacer, redimensionner ou supprimer cette image"
 rotated = "Remettez la page dans son orientation d'origine pour modifier son contenu."
 blank = "Une page vierge n'a pas de contenu d'origine : utilisez l'outil Texte."
 image_failed = "Impossible de lire cette image"
+erase_text = "Cliquer pour effacer ce texte"
+erase_image = "Cliquer pour effacer cette image"
 
 [keys]
 undo = "Annuler"

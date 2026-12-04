@@ -80,6 +80,10 @@ enum Job {
     ConvertImages { paths: Vec<PathBuf>, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
     Stamp { files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>, options: StampOptions, events: Sender<StampEvent>, reply: Sender<Result<StampReport, EngineError>> },
     Search { src: SourceId, query: String, reply: Sender<Result<Vec<SearchHit>, EngineError>> },
+    /// Tests : PDF dont la page 1 ne contient qu'un formulaire (XObject) reprenant la
+    /// première page de `src`, réduit et décalé (comme les PDF produits par des outils).
+    #[cfg(test)]
+    WrapInForm { src: SourceId, reply: Sender<Result<Vec<u8>, EngineError>> },
 }
 
 /// Résultat de recherche : page et rectangles (en fractions de la page vue, haut-gauche).
@@ -121,6 +125,11 @@ impl Engine {
 
     pub fn open_file(&self, path: &Path, password: Option<String>) -> Reply<SourceInfo> {
         self.send(|reply| Job::OpenFile { path: path.to_path_buf(), password, reply })
+    }
+
+    #[cfg(test)]
+    pub fn wrap_in_form(&self, src: SourceId) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::WrapInForm { src, reply })
     }
 
     pub fn open_bytes(&self, name: String, path: Option<PathBuf>, bytes: Vec<u8>) -> Reply<SourceInfo> {
@@ -188,6 +197,8 @@ fn fail_all(rx: Receiver<Job>, e: String) {
         match job {
             Job::OpenFile { reply, .. } | Job::OpenBytes { reply, .. } => drop(reply.send(f(&e))),
             Job::Render { reply, .. } => drop(reply.send(f(&e))),
+            #[cfg(test)]
+            Job::WrapInForm { reply, .. } => drop(reply.send(f(&e))),
             Job::Compose { reply, .. } | Job::Convert { reply, .. } | Job::ConvertImages { reply, .. } => drop(reply.send(f(&e))),
             Job::Save { reply, .. } => drop(reply.send(f(&e))),
             Job::Stamp { reply, .. } => drop(reply.send(f(&e))),
@@ -239,6 +250,23 @@ impl Worker {
             }
             Job::Close(id) => {
                 self.docs.remove(&id);
+            }
+            #[cfg(test)]
+            Job::WrapInForm { src, reply } => {
+                let r = (|| -> Result<Vec<u8>, PdfiumError> {
+                    let source = self.docs.get(&src).ok_or(PdfiumError::PageIndexOutOfBounds)?;
+                    let page = source.pages().get(0)?;
+                    let (w, h) = (page.width(), page.height());
+                    let mut out = self.pdfium.create_new_pdf()?;
+                    let mut form = page.objects().copy_into_x_object_form_object(&mut out)?;
+                    form.scale(0.8, 0.8)?;
+                    form.translate(PdfPoints::new(20.0), PdfPoints::new(30.0))?;
+                    let mut target = out.pages_mut().create_page_at_end(PdfPagePaperSize::Custom(w, h))?;
+                    target.objects_mut().add_object(form)?;
+                    out.save_to_bytes()
+                })()
+                .map_err(EngineError::from_pdfium);
+                let _ = reply.send(r);
             }
             Job::Render { src, index, width, rotation, print, hidden, reply } => {
                 let _ = reply.send(self.render(src, index, width, rotation, print, &hidden));

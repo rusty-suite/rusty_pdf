@@ -30,6 +30,50 @@ pub enum Tool {
     Ink,
 }
 
+/// Forme de l'outil « Masquer » (gomme).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WhiteoutMode {
+    /// Rectangle tiré à la souris (blanc opaque).
+    #[default]
+    Rect,
+    /// Rond ou ellipse tiré à la souris.
+    Ellipse,
+    /// Stylo effaceur : trait blanc à main levée, d'épaisseur réglable.
+    Brush,
+    /// Clic sur un texte (ligne) ou une image d'origine : il est retiré du PDF, pas seulement caché.
+    Content,
+}
+
+impl WhiteoutMode {
+    pub const ALL: [WhiteoutMode; 4] = [WhiteoutMode::Rect, WhiteoutMode::Ellipse, WhiteoutMode::Brush, WhiteoutMode::Content];
+
+    /// Clé de langue du libellé (l'aide est la même clé suivie de `_help`).
+    pub fn key(self) -> &'static str {
+        match self {
+            WhiteoutMode::Rect => "tool.whiteout_rect",
+            WhiteoutMode::Ellipse => "tool.whiteout_ellipse",
+            WhiteoutMode::Brush => "tool.whiteout_brush",
+            WhiteoutMode::Content => "tool.whiteout_content",
+        }
+    }
+}
+
+/// Épaisseur par défaut du stylo effaceur (points).
+pub const ERASER_WIDTH: f32 = 14.0;
+
+/// Action demandée sur une miniature (glisser-déposer ou menu du clic droit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThumbAction {
+    /// Déplacer la page `from` à la position d'insertion `to` (avant la page `to`).
+    Move { from: usize, to: usize },
+    Duplicate(usize),
+    Delete(usize),
+    BlankAbove(usize),
+    BlankBelow(usize),
+    RotateLeft(usize),
+    RotateRight(usize),
+}
+
 /// Outils : (outil, icône, clé de langue).
 pub const TOOLS: [(Tool, &str, &str); 10] = [
     (Tool::Select, icons::SELECT, "tool.select"),
@@ -124,6 +168,11 @@ pub struct ViewerState {
     pub size_estimates: super::props::SizeEstimates,
     /// Contenu d'origine des pages (outil « Modifier le contenu »).
     pub content: super::content_edit::ContentState,
+    /// Forme de la gomme et épaisseur du stylo effaceur.
+    pub whiteout: WhiteoutMode,
+    pub eraser_width: f32,
+    /// Miniature en cours de glisser (réorganisation des pages).
+    thumb_drag: Option<usize>,
 }
 
 impl Default for ViewerState {
@@ -152,6 +201,9 @@ impl Default for ViewerState {
             batch: None,
             size_estimates: Default::default(),
             content: Default::default(),
+            whiteout: WhiteoutMode::default(),
+            eraser_width: ERASER_WIDTH,
+            thumb_drag: None,
         }
     }
 }
@@ -167,6 +219,7 @@ impl ViewerState {
         self.search_rx.clear();
         self.scroll_to = Some(0);
         self.props_session = None;
+        self.thumb_drag = None;
     }
 
     pub fn select(&mut self, sel: Option<(usize, usize)>) {
@@ -552,17 +605,43 @@ fn current_scale(app: &App) -> f32 {
     }
 }
 
+/// Miniatures de gauche : clic pour aller à la page, glisser pour la déplacer, clic droit
+/// pour dupliquer, supprimer, insérer une page vierge au-dessus ou en dessous, pivoter.
 fn thumbnails(app: &mut App, ui: &mut egui::Ui) {
     let Some(doc) = app.doc.as_ref() else { return };
     let count = doc.project.pages.len();
     let width = ui.available_width() - tk::SPACE_2;
     let mut clicked = None;
+    let mut action: Option<ThumbAction> = None;
+    let lang = app.lang.clone();
+    let can_delete = count > 1;
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("thumbs_scroll").show(ui, |ui| {
+        let mut rects: Vec<egui::Rect> = Vec::with_capacity(count);
         for i in 0..count {
             let page = &app.doc.as_ref().unwrap().project.pages[i];
             let (w, h) = page.display_size(&app.sources);
             let scale = width / w.max(1.0);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h * scale + 18.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h * scale + 18.0), Sense::click_and_drag());
+            rects.push(rect);
+            if resp.drag_started() {
+                app.viewer.thumb_drag = Some(i);
+            }
+            resp.context_menu(|ui| {
+                let mut item = |ui: &mut egui::Ui, enabled: bool, key: &str, a: ThumbAction| {
+                    if ui.add_enabled(enabled, egui::Button::new(lang.t(key))).clicked() {
+                        action = Some(a);
+                        ui.close_menu();
+                    }
+                };
+                item(ui, true, "pages.duplicate", ThumbAction::Duplicate(i));
+                item(ui, can_delete, "pages.delete", ThumbAction::Delete(i));
+                ui.separator();
+                item(ui, true, "pages.insert_blank_above", ThumbAction::BlankAbove(i));
+                item(ui, true, "pages.insert_blank_below", ThumbAction::BlankBelow(i));
+                ui.separator();
+                item(ui, true, "viewer.rotate_left", ThumbAction::RotateLeft(i));
+                item(ui, true, "viewer.rotate_right", ThumbAction::RotateRight(i));
+            });
             if ui.is_rect_visible(rect) {
                 let geom = PageGeom::new(rect.min, (w, h), scale);
                 let page = page.clone();
@@ -579,16 +658,110 @@ fn thumbnails(app: &mut App, ui: &mut egui::Ui) {
                     if current { tk::TEXT_PRIMARY } else { tk::TEXT_SECONDARY },
                 );
             }
+            if app.viewer.thumb_drag == Some(i) {
+                // Page en cours de déplacement : estompée.
+                ui.painter().rect_filled(rect, 2.0, Color32::from_black_alpha(70));
+            }
             if resp.clicked() {
                 clicked = Some(i);
             }
             ui.add_space(tk::SPACE_2);
         }
+        // Glisser d'une miniature : trait d'insertion, défilement près des bords, dépôt.
+        if let Some(from) = app.viewer.thumb_drag {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = ui.ctx().pointer_latest_pos() {
+                let to = drop_index(&rects, pos.y);
+                let y = match rects.get(to) {
+                    Some(r) => r.top() - tk::SPACE_2 / 2.0,
+                    None => rects.last().map(|r| r.bottom() + tk::SPACE_2 / 2.0).unwrap_or(pos.y),
+                };
+                let x = rects.first().map(|r| (r.left(), r.right())).unwrap_or((pos.x, pos.x));
+                ui.painter().line_segment([egui::pos2(x.0, y), egui::pos2(x.1, y)], egui::Stroke::new(3.0, tk::ACCENT_RUST));
+                let clip = ui.clip_rect();
+                if pos.y < clip.top() + 30.0 {
+                    ui.scroll_with_delta(Vec2::new(0.0, 12.0));
+                } else if pos.y > clip.bottom() - 30.0 {
+                    ui.scroll_with_delta(Vec2::new(0.0, -12.0));
+                }
+                ui.ctx().request_repaint();
+                if ui.input(|i| i.pointer.any_released()) {
+                    action = Some(ThumbAction::Move { from, to });
+                }
+            }
+            if ui.input(|i| !i.pointer.any_down()) {
+                app.viewer.thumb_drag = None;
+            }
+        }
     });
+    if let Some(a) = action {
+        app.viewer.thumb_drag = None;
+        apply_thumb_action(app, a);
+    }
     if let Some(i) = clicked {
         app.viewer.scroll_to = Some(i);
         app.viewer.current = i;
     }
+}
+
+/// Position d'insertion sous le pointeur : avant la première miniature dont le milieu est
+/// plus bas que lui (après la dernière sinon).
+fn drop_index(rects: &[egui::Rect], y: f32) -> usize {
+    rects.iter().position(|r| y < r.center().y).unwrap_or(rects.len())
+}
+
+/// Nouvelle place d'une page déplacée de `from` vers la position d'insertion `to`
+/// (`None` : elle ne bouge pas).
+pub fn moved_index(from: usize, to: usize) -> Option<usize> {
+    if to == from || to == from + 1 {
+        None
+    } else if to > from {
+        Some(to - 1)
+    } else {
+        Some(to)
+    }
+}
+
+/// Applique une action de miniature (une étape d'annulation). Les numéros de page changent :
+/// sélection, saisie et résultats de recherche sont oubliés.
+fn apply_thumb_action(app: &mut App, action: ThumbAction) {
+    let Some(doc) = app.doc.as_mut() else { return };
+    let n = doc.project.pages.len();
+    let target = match action {
+        ThumbAction::Move { from, to } => {
+            let Some(dest) = moved_index(from, to).filter(|_| from < n) else { return };
+            let pages = &mut doc.edit().pages;
+            let page = pages.remove(from);
+            pages.insert(dest.min(pages.len()), page);
+            dest
+        }
+        ThumbAction::Duplicate(i) if i < n => {
+            let copy = doc.project.pages[i].duplicate();
+            doc.edit().pages.insert(i + 1, copy);
+            i + 1
+        }
+        ThumbAction::Delete(i) if i < n && n > 1 => {
+            doc.edit().pages.remove(i);
+            i.min(n - 2)
+        }
+        ThumbAction::BlankAbove(i) | ThumbAction::BlankBelow(i) if i < n => {
+            let size = doc.project.pages[i].display_size(&app.sources);
+            let at = if matches!(action, ThumbAction::BlankAbove(_)) { i } else { i + 1 };
+            doc.edit().pages.insert(at, crate::model::PageRef::blank(size));
+            at
+        }
+        ThumbAction::RotateLeft(i) | ThumbAction::RotateRight(i) if i < n => {
+            let p = &mut doc.edit().pages[i];
+            p.rotation = if matches!(action, ThumbAction::RotateRight(_)) { p.rotation.clockwise() } else { p.rotation.counter_clockwise() };
+            i
+        }
+        _ => return,
+    };
+    app.viewer.select(None);
+    app.viewer.editing = None;
+    app.viewer.hits.clear();
+    app.viewer.current = target;
+    app.viewer.scroll_to = Some(target);
 }
 
 fn pages_view(app: &mut App, ui: &mut egui::Ui) {
@@ -855,6 +1028,18 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         tool
     };
 
+    // Gomme « contenu » : un clic retire du PDF le texte (ligne) ou l'image d'origine visé.
+    if tool == Tool::Whiteout && app.viewer.whiteout == WhiteoutMode::Content {
+        if resp.clicked() {
+            app.viewer.current = i;
+            super::content_edit::erase(app, i, p);
+        } else if resp.hovered() {
+            super::content_edit::hover_erase(app, ui, i, geom, p);
+        }
+        return;
+    }
+    let brush = tool == Tool::Whiteout && app.viewer.whiteout == WhiteoutMode::Brush;
+
     if resp.drag_started() {
         app.viewer.current = i;
         match tool {
@@ -878,6 +1063,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 }
             }
             Tool::Ink => app.viewer.drag = Some(Drag::Ink { page: i, points: vec![p] }),
+            _ if brush => app.viewer.drag = Some(Drag::Ink { page: i, points: vec![p] }),
             _ => app.viewer.drag = Some(Drag::Create { page: i, start: p, now: p }),
         }
     }
@@ -946,6 +1132,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 }
             }
             Tool::Ink => finish_drag(app, i, Drag::Ink { page: i, points: vec![p] }, (pw, ph)),
+            _ if brush => finish_drag(app, i, Drag::Ink { page: i, points: vec![p] }, (pw, ph)),
             _ => finish_drag(app, i, Drag::Create { page: i, start: p, now: p }, (pw, ph)),
         }
     }
@@ -962,7 +1149,14 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         }
         Some(Drag::Ink { page, points }) if *page == i => {
             let pts: Vec<Pos2> = points.iter().map(|p| geom.to_screen(*p)).collect();
-            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui())));
+            // Stylo effaceur : trait gris translucide pendant le tracé (du blanc ne se
+            // verrait pas sur la page), blanc une fois posé.
+            let stroke = if brush {
+                egui::Stroke::new(app.viewer.eraser_width * geom.scale, Color32::from_rgba_unmultiplied(160, 160, 160, 140))
+            } else {
+                egui::Stroke::new(app.viewer.stroke.width * geom.scale, app.viewer.stroke.color.to_egui())
+            };
+            ui.painter().add(egui::Shape::line(pts, stroke));
         }
         _ => {}
     }
@@ -973,6 +1167,14 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
     let default_compression = app.settings.image_compression;
     let v = &app.viewer;
     let overlay = match drag {
+        Drag::Ink { mut points, .. } if v.tool == Tool::Whiteout => {
+            // Stylo effaceur ; un simple clic pose une pastille.
+            if points.len() == 1 {
+                let (x, y) = points[0];
+                points.push((x + 0.01, y));
+            }
+            Some(Overlay::Ink { points, stroke: Stroke { color: Color::WHITE, width: v.eraser_width } })
+        }
         Drag::Ink { points, .. } => Some(Overlay::Ink { points, stroke: v.stroke }),
         Drag::Create { start, now, .. } => {
             let r = Rect::from_corners(start, now);
@@ -1003,6 +1205,9 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
                 Tool::Ellipse => Some(Overlay::Shape { rect: sized(80.0, 80.0), kind: ShapeKind::Ellipse, stroke: Some(v.stroke), fill: v.fill }),
                 Tool::Line if !tiny => Some(Overlay::Line { a: start, b: now, stroke: v.stroke }),
                 Tool::Highlight => Some(Overlay::Highlight { rect: sized(150.0, 14.0), color: v.highlight }),
+                Tool::Whiteout if v.whiteout == WhiteoutMode::Ellipse => {
+                    Some(Overlay::Shape { rect: sized(60.0, 60.0), kind: ShapeKind::Ellipse, stroke: None, fill: Some(Color::WHITE) })
+                }
                 Tool::Whiteout => Some(Overlay::Whiteout { rect: sized(120.0, 20.0) }),
                 _ => None,
             }
@@ -1090,5 +1295,30 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
         if let Some(o) = doc.edit().pages.get_mut(pg).and_then(|p| p.overlays.get_mut(oi)) {
             o.translate(arrows.0 * step, arrows.1 * step);
         }
+    }
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    use super::*;
+
+    #[test]
+    fn moving_a_page_lands_where_the_insertion_line_was() {
+        // 4 pages ; la page 0 posée avant la page 3 se retrouve en 2e position (index 2).
+        assert_eq!(moved_index(0, 3), Some(2));
+        assert_eq!(moved_index(3, 0), Some(0));
+        assert_eq!(moved_index(1, 4), Some(3)); // à la fin
+        // Juste avant ou juste après elle-même : rien ne bouge.
+        assert_eq!(moved_index(2, 2), None);
+        assert_eq!(moved_index(2, 3), None);
+    }
+
+    #[test]
+    fn drop_index_follows_the_middle_of_the_thumbnails() {
+        let r = |y: f32| egui::Rect::from_min_size(egui::pos2(0.0, y), egui::vec2(100.0, 100.0));
+        let rects = [r(0.0), r(110.0), r(220.0)];
+        assert_eq!(drop_index(&rects, 10.0), 0);
+        assert_eq!(drop_index(&rects, 60.0), 1); // sous le milieu de la première
+        assert_eq!(drop_index(&rects, 400.0), 3);
     }
 }

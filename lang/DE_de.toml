@@ -78,9 +78,19 @@ line_help = "Ziehen Sie vom Anfang zum Ende der Linie."
 highlight = "Hervorheben"
 highlight_help = "Ziehen Sie über eine Stelle, um sie hervorzuheben (die Farbe mischt sich mit dem Text)."
 whiteout = "Abdecken"
-whiteout_help = "Ziehen Sie über eine Stelle, um sie weiß abzudecken. Um einen Text zu korrigieren: abdecken und darüber schreiben."
+whiteout_help = "Verdecken oder löschen: Rechteck, Kreis, Radierstift, oder Klick auf einen Text oder ein Bild des PDF, um es aus der Datei zu entfernen."
 ink = "Freihand"
 ink_help = "Freihand zeichnen: Unterschrift, handschriftliche Notiz, Kreis um eine Stelle."
+whiteout_mode = "Form"
+whiteout_width = "Stärke"
+whiteout_rect = "Rechteck"
+whiteout_rect_help = "Ziehen Sie ein Rechteck: Darunterliegendes wird weiss überdeckt."
+whiteout_ellipse = "Kreis"
+whiteout_ellipse_help = "Ziehen Sie einen Kreis oder eine Ellipse: Darunterliegendes wird weiss überdeckt."
+whiteout_brush = "Radierstift"
+whiteout_brush_help = "Fahren Sie über das, was verschwinden soll, wie mit einem Radiergummi (weisser Strich)."
+whiteout_content = "Text oder Bild"
+whiteout_content_help = "Klicken Sie auf eine Textzeile oder ein Bild des PDF: Es wird aus der Datei entfernt, nicht nur verdeckt."
 
 [viewer]
 drop_image = "Ablegen, um das Bild hier einzufügen"
@@ -183,6 +193,8 @@ apply_format_help = "Die ausgewählten Seiten erhalten dieses Format; ihr Inhalt
 original_size = "Ursprüngliche Größe"
 thumb_size = "Größe der Miniaturen"
 selected = "{count} von {total} Seite(n) ausgewählt"
+insert_blank_above = "Leere Seite darüber einfügen"
+insert_blank_below = "Leere Seite darunter einfügen"
 
 [merge]
 title = "PDF-Dateien zusammenführen"
@@ -430,6 +442,8 @@ edit_image = "Klicken, um dieses Bild zu verschieben, zu skalieren oder zu lösc
 rotated = "Drehen Sie die Seite in ihre ursprüngliche Ausrichtung zurück, um ihren Inhalt zu bearbeiten."
 blank = "Eine leere Seite hat keinen ursprünglichen Inhalt: Verwenden Sie das Textwerkzeug."
 image_failed = "Dieses Bild konnte nicht gelesen werden"
+erase_text = "Klicken, um diesen Text zu löschen"
+erase_image = "Klicken, um dieses Bild zu löschen"
 
 [keys]
 undo = "Rückgängig"
