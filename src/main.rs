@@ -58,6 +58,8 @@ fn main() -> eframe::Result<()> {
     let lang = lang::load(&work_dir, &settings.common.language);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            // Linux (Wayland) : identifiant = nom du lanceur du paquet (.desktop), pour que le dock et la barre des tâches affichent le logo du programme.
+            .with_app_id("rusty_pdf")
             .with_inner_size([1180.0, 640.0])
             // Agrandie : la lecture de pages entières a besoin de place.
             .with_maximized(true)
