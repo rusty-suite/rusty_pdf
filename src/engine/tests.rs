@@ -128,6 +128,53 @@ Deuxieme ligne gardee", Paper::A5);
     assert_eq!(wait(e.search(saved.id, "Deuxieme".into())).unwrap().len(), 1);
 }
 
+/// Contenu rangé dans un formulaire (XObject), comme les PDF de rapports ou de navigateurs :
+/// lignes listées à la bonne place, masquées au rendu et retirées à l'enregistrement.
+#[test]
+fn text_inside_a_form_is_listed_hidden_and_removed() {
+    let (e, dir) = engine();
+    let bytes = md_pdf(&e, dir.path(), "Ligne dans un formulaire
+
+Autre ligne gardee", Paper::A5);
+    let plain = wait(e.open_bytes("p.pdf".into(), None, bytes)).unwrap();
+    let wrapped = wait(e.wrap_in_form(plain.id)).unwrap();
+    let info = wait(e.open_bytes("f.pdf".into(), None, wrapped)).unwrap();
+    let items = wait(e.content(info.id, 0)).unwrap();
+    let line = items
+        .iter()
+        .find(|it| matches!(&it.kind, ContentKind::Text { text, .. } if text.contains("formulaire")))
+        .unwrap_or_else(|| panic!("ligne du formulaire introuvable : {items:?}"));
+    assert!(line.objects.iter().all(|o| o & content::NESTED != 0), "{:?}", line.objects);
+    // Position ramenée dans la page : réduite de 20 % et décalée, près de la même ligne
+    // dans le document d'origine.
+    let orig = wait(e.content(plain.id, 0)).unwrap();
+    let o = orig.iter().find(|it| matches!(&it.kind, ContentKind::Text { text, .. } if text.contains("formulaire"))).unwrap();
+    assert!((line.rect[2] - o.rect[2] * 0.8).abs() < 0.03, "largeur {:?} / {:?}", line.rect, o.rect);
+    assert!(line.rect[0] > o.rect[0] * 0.8, "{:?}", line.rect);
+    let (ContentKind::Text { size: s1, .. }, ContentKind::Text { size: s0, .. }) = (&line.kind, &o.kind) else { unreachable!() };
+    assert!((s1 - s0 * 0.8).abs() < 0.5, "taille {s1} / {s0}");
+    // Rendu sans la ligne : l'image change, puis revient.
+    let full = wait(e.render(info.id, 0, 300, Rotation::R0, vec![])).unwrap();
+    let hidden = wait(e.render(info.id, 0, 300, Rotation::R0, line.objects.clone())).unwrap();
+    assert_ne!(full.image.pixels, hidden.image.pixels);
+    let again = wait(e.render(info.id, 0, 300, Rotation::R0, vec![])).unwrap();
+    assert_eq!(full.image.pixels, again.image.pixels);
+    // Enregistrement : la ligne disparaît du fichier, l'autre reste.
+    let mut project = Project::default();
+    project.insert_source(&info, None);
+    project.pages[0].hidden = line.objects.clone();
+    let out = dir.path().join("formulaire.pdf");
+    wait(e.save(project, out.clone())).unwrap();
+    let saved = wait(e.open_file(&out, None)).unwrap();
+    assert!(wait(e.search(saved.id, "formulaire".into())).unwrap().is_empty());
+    assert_eq!(wait(e.search(saved.id, "gardee".into())).unwrap().len(), 1);
+    // Le formulaire aplati garde l'apparence de l'aperçu (même place, même taille).
+    let after = wait(e.render(saved.id, 0, 300, Rotation::R0, vec![])).unwrap();
+    assert_eq!(after.image.size, hidden.image.size);
+    let differ = after.image.pixels.iter().zip(&hidden.image.pixels).filter(|(a, b)| a != b).count();
+    assert!(differ * 200 < after.image.pixels.len(), "{differ} pixels différents sur {}", after.image.pixels.len());
+}
+
 #[test]
 fn stamp_writes_on_rotated_pages_too() {
     let (e, dir) = engine();

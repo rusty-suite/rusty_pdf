@@ -78,9 +78,19 @@ line_help = "Drag from the start to the end of the line."
 highlight = "Highlight"
 highlight_help = "Drag over a passage to highlight it (the colour blends with the text)."
 whiteout = "White-out"
-whiteout_help = "Drag over a passage to hide it under white. To correct a text: hide it, then write over it."
+whiteout_help = "Hide or erase: rectangle, circle, eraser pen, or click a text or an image of the PDF to remove it from the file."
 ink = "Freehand"
 ink_help = "Draw freehand: signature, handwritten note, circle around a passage."
+whiteout_mode = "Shape"
+whiteout_width = "Width"
+whiteout_rect = "Rectangle"
+whiteout_rect_help = "Drag a rectangle: what is underneath is hidden under white."
+whiteout_ellipse = "Circle"
+whiteout_ellipse_help = "Drag a circle or an ellipse: what is underneath is hidden under white."
+whiteout_brush = "Eraser pen"
+whiteout_brush_help = "Go over what must disappear, like with an eraser (white stroke)."
+whiteout_content = "Text or image"
+whiteout_content_help = "Click a line of text or an image of the PDF: it is removed from the file, not just hidden."
 
 [viewer]
 drop_image = "Drop to insert the image here"
@@ -183,6 +193,8 @@ apply_format_help = "The selected pages take this paper size; their content is s
 original_size = "Original size"
 thumb_size = "Thumbnail size"
 selected = "{count} of {total} page(s) selected"
+insert_blank_above = "Insert a blank page above"
+insert_blank_below = "Insert a blank page below"
 
 [merge]
 title = "Merge PDF files"
@@ -430,6 +442,8 @@ edit_image = "Click to move, resize or delete this image"
 rotated = "Rotate the page back to its original orientation to edit its content."
 blank = "A blank page has no original content: use the Text tool."
 image_failed = "Could not read this image"
+erase_text = "Click to erase this text"
+erase_image = "Click to erase this image"
 
 [keys]
 undo = "Undo"

@@ -383,7 +383,25 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
                 label(ui, &format!("{} × {} px", img.width, img.height));
             }
         }
-        Tool::Whiteout | Tool::Select | Tool::EditContent => {}
+        Tool::Whiteout => {
+            // Forme : rectangle, rond, stylo effaceur, ou effacement d'un texte / d'une image.
+            let modes = super::viewer::WhiteoutMode::ALL;
+            let labels: Vec<String> = modes.iter().map(|m| lang.t(m.key())).collect();
+            let mut idx = modes.iter().position(|m| *m == v.whiteout).unwrap_or(0);
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("tool.whiteout_mode"));
+                ui_kit::select(ui, "whiteout_mode", &mut idx, &labels);
+            });
+            v.whiteout = modes[idx];
+            ui.label(Text::Caption.rich(lang.t(&format!("{}_help", v.whiteout.key()))).color(tk::TEXT_MUTED));
+            if v.whiteout == super::viewer::WhiteoutMode::Brush {
+                ui.horizontal(|ui| {
+                    label(ui, &lang.t("tool.whiteout_width"));
+                    ui.add(egui::Slider::new(&mut v.eraser_width, 2.0..=60.0).suffix(" pt"));
+                });
+            }
+        }
+        Tool::Select | Tool::EditContent => {}
     }
 }
 

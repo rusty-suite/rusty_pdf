@@ -78,9 +78,19 @@ line_help = "Trascina dall'inizio alla fine della linea."
 highlight = "Evidenzia"
 highlight_help = "Trascina su un passaggio per evidenziarlo (il colore si fonde con il testo)."
 whiteout = "Copri"
-whiteout_help = "Trascina su un passaggio per coprirlo di bianco. Per correggere un testo: coprilo, poi scrivici sopra."
+whiteout_help = "Nascondi o cancella: rettangolo, cerchio, penna gomma, o clic su un testo o un'immagine del PDF per toglierlo dal file."
 ink = "Mano libera"
 ink_help = "Disegna a mano libera: firma, nota scritta a mano, cerchio attorno a un passaggio."
+whiteout_mode = "Forma"
+whiteout_width = "Spessore"
+whiteout_rect = "Rettangolo"
+whiteout_rect_help = "Trascina un rettangolo: ciò che sta sotto viene coperto di bianco."
+whiteout_ellipse = "Cerchio"
+whiteout_ellipse_help = "Trascina un cerchio o un'ellisse: ciò che sta sotto viene coperto di bianco."
+whiteout_brush = "Penna gomma"
+whiteout_brush_help = "Passa su ciò che deve sparire, come con una gomma (tratto bianco)."
+whiteout_content = "Testo o immagine"
+whiteout_content_help = "Fai clic su una riga di testo o su un'immagine del PDF: viene tolta dal file, non solo nascosta."
 
 [viewer]
 drop_image = "Rilascia per inserire l'immagine qui"
@@ -183,6 +193,8 @@ apply_format_help = "Le pagine selezionate assumono questo formato; il loro cont
 original_size = "Dimensioni originali"
 thumb_size = "Dimensione delle miniature"
 selected = "{count} pagina/e selezionata/e su {total}"
+insert_blank_above = "Inserisci una pagina vuota sopra"
+insert_blank_below = "Inserisci una pagina vuota sotto"
 
 [merge]
 title = "Unisci file PDF"
@@ -430,6 +442,8 @@ edit_image = "Fare clic per spostare, ridimensionare o eliminare questa immagine
 rotated = "Riportate la pagina all'orientamento originale per modificarne il contenuto."
 blank = "Una pagina vuota non ha contenuto originale: usate lo strumento Testo."
 image_failed = "Impossibile leggere questa immagine"
+erase_text = "Fai clic per cancellare questo testo"
+erase_image = "Fai clic per cancellare questa immagine"
 
 [keys]
 undo = "Annulla"
