@@ -8,6 +8,16 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.12.0] - 2026-12-04
+
+### Ajouté
+- Miniatures de gauche : **glisser-déposer** pour changer l'ordre des pages (trait d'insertion, défilement automatique près des bords) et **menu du clic droit** : dupliquer, supprimer, insérer une page vierge au-dessus ou en dessous, pivoter.
+- Gomme (« Masquer ») : choix de la **forme** : rectangle, **rond**, **stylo effaceur** à main levée (épaisseur réglable) ou **texte ou image** : un clic sur une ligne de texte ou une image d'origine la retire du fichier, pas seulement cachée.
+
+### Corrigé
+- « Modifier le contenu » sur les PDF produits par des outils (rapports, navigateurs…) : le contenu rangé dans des formulaires (XObject) imbriqués n'était pas sélectionnable ; il est maintenant trouvé à sa place, modifiable et retiré à l'enregistrement (le formulaire concerné est mis à plat, même apparence).
+- Texte dont la police n'a pas de correspondance Unicode : il est sélectionnable aussi (la zone de remplacement s'ouvre vide, à retaper).
+
 ## [0.11.0] - 2026-12-02
 
 ### Ajouté

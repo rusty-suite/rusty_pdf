@@ -8,6 +8,13 @@
 //!
 //! Les textes d'un PDF sont souvent découpés (un objet par mot, voire par lettre) : les
 //! morceaux d'une même ligne sont regroupés pour être modifiés d'un coup.
+//!
+//! Beaucoup de PDF produits par des outils (rapports, navigateurs, assemblages) rangent le
+//! contenu dans des formulaires (XObject) imbriqués : la page ne contient alors qu'un ou
+//! deux objets « formulaire », et rien n'était modifiable. Les objets des formulaires sont
+//! parcourus aussi (`walk`) : ils portent un numéro marqué `NESTED`, attribué dans l'ordre
+//! d'un parcours en profondeur, identique à chaque lecture de la même page (et de sa copie
+//! à l'enregistrement). Leur position est ramenée dans l'espace de la page.
 
 use super::draw;
 use crate::geometry::Matrix;
@@ -28,6 +35,60 @@ pub enum ContentKind {
     Text { text: String, size: f32, serif: bool, mono: bool, bold: bool, italic: bool, color: [u8; 4] },
     /// Image : ses pixels sont demandés à part (`object_image`), seulement si on la modifie.
     Image,
+}
+
+/// Marque des numéros d'objets situés dans un formulaire (XObject), à n'importe quelle
+/// profondeur ; sans elle, le numéro est l'index de l'objet dans la page.
+pub const NESTED: u32 = 0x8000_0000;
+/// Profondeur maximale de formulaires imbriqués parcourue (un fichier anormal reste borné).
+const MAX_FORM_DEPTH: usize = 8;
+
+/// Matrice d'un objet (espace de l'objet → espace de son parent).
+fn matrix_of(object: &PdfPageObject) -> Matrix {
+    object.matrix().map(|m| Matrix { a: m.a(), b: m.b(), c: m.c(), d: m.d(), e: m.e(), f: m.f() }).unwrap_or(Matrix::IDENTITY)
+}
+
+/// Parcourt tous les objets de la page, formulaires compris : `f(numéro, objet, matrice
+/// de l'espace du parent vers l'espace de la page)`. Les objets de premier niveau gardent
+/// leur index ; ceux des formulaires sont numérotés `NESTED | k` dans l'ordre du parcours.
+pub fn walk(page: &PdfPage, f: &mut dyn FnMut(u32, &mut PdfPageObject, Matrix)) {
+    let mut next = 0u32;
+    for (i, mut object) in page.objects().iter().enumerate() {
+        f(i as u32, &mut object, Matrix::IDENTITY);
+        let m = matrix_of(&object);
+        if let Some(form) = object.as_x_object_form_object() {
+            walk_form(form, m, 1, &mut next, f);
+        }
+    }
+}
+
+fn walk_form(form: &PdfPageXObjectFormObject, to_page: Matrix, depth: usize, next: &mut u32, f: &mut dyn FnMut(u32, &mut PdfPageObject, Matrix)) {
+    if depth > MAX_FORM_DEPTH {
+        return;
+    }
+    for index in 0..form.len() {
+        let Ok(mut child) = form.get(index) else { continue };
+        let id = NESTED | *next;
+        *next += 1;
+        f(id, &mut child, to_page);
+        let m = matrix_of(&child).then(to_page);
+        if let Some(sub) = child.as_x_object_form_object() {
+            walk_form(sub, m, depth + 1, next, f);
+        }
+    }
+}
+
+/// Rectangle `r` (espace du parent) ramené dans l'espace de la page par `m`.
+fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
+    let corners = [(r.left().value, r.bottom().value), (r.right().value, r.bottom().value), (r.left().value, r.top().value), (r.right().value, r.top().value)].map(|(x, y)| m.apply(x, y));
+    let (l, rt) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (x, _)| (a.min(*x), b.max(*x)));
+    let (bt, t) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, y)| (a.min(*y), b.max(*y)));
+    PdfRect::new_from_values(bt, l, t, rt)
+}
+
+/// Agrandissement d'une matrice (taille de police dans un formulaire réduit ou agrandi).
+fn scale_of(m: Matrix) -> f32 {
+    (m.a * m.d - m.b * m.c).abs().sqrt().max(0.01)
 }
 
 /// Morceau de texte lu, en espace utilisateur PDF (origine en bas à gauche).
@@ -63,23 +124,27 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
 
     let mut pieces = Vec::new();
     let mut items = Vec::new();
-    for (i, object) in page.objects().iter().enumerate() {
-        let Ok(bounds) = object.bounds().map(|q| q.to_rect()) else { continue };
+    walk(&page, &mut |i, object, to_page| {
+        let Ok(bounds) = object.bounds().map(|q| q.to_rect()) else { return };
+        let bounds = to_page_rect(&bounds, to_page);
         if let Some(t) = object.as_text_object() {
             let text = t.text();
-            if text.is_empty() {
-                continue;
+            // Espaces seuls : rien à modifier. Texte vide : glyphes sans correspondance
+            // Unicode (police sans table ToUnicode, fréquent dans les rapports générés) ; le
+            // texte reste modifiable (zone de remplacement vide, à retaper).
+            if !text.is_empty() && text.trim().is_empty() {
+                return;
             }
             let font = t.font();
             let name = font.name().to_ascii_lowercase();
             let c = object.fill_color().unwrap_or(PdfColor::BLACK);
             pieces.push(Piece {
-                index: i as u32,
+                index: i,
                 left: bounds.left().value,
                 right: bounds.right().value,
                 bottom: bounds.bottom().value,
                 top: bounds.top().value,
-                size: t.scaled_font_size().value.max(1.0),
+                size: (t.scaled_font_size().value * scale_of(to_page)).max(1.0),
                 serif: font.is_serif() || ["times", "serif", "georgia", "garamond", "cambria", "minion", "roman"].iter().any(|k| name.contains(k)),
                 mono: font.is_fixed_pitch() || ["courier", "mono", "consolas"].iter().any(|k| name.contains(k)),
                 bold: font.is_bold_reenforced() || name.contains("bold") || name.contains("black") || name.contains("heavy"),
@@ -88,9 +153,9 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
                 text,
             });
         } else if object.as_image_object().is_some() {
-            items.push(ContentItem { objects: vec![i as u32], rect: to_view(&bounds), kind: ContentKind::Image });
+            items.push(ContentItem { objects: vec![i], rect: to_view(&bounds), kind: ContentKind::Image });
         }
-    }
+    });
     for line in group_lines(pieces) {
         let left = line.iter().map(|p| p.left).fold(f32::MAX, f32::min);
         let right = line.iter().map(|p| p.right).fold(f32::MIN, f32::max);
@@ -110,7 +175,8 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
             prev_right = Some(p.right);
         }
         let text = text.trim_end().to_string();
-        if text.trim().is_empty() {
+        // Ligne de glyphes illisibles : gardée (texte vide) si elle a une surface.
+        if text.trim().is_empty() && (right - left < 1.0 || top - bottom < 1.0) {
             continue;
         }
         items.push(ContentItem {
@@ -146,28 +212,47 @@ fn group_lines(mut pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
 /// Pixels d'une image d'origine (PNG), à sa résolution native.
 pub fn object_image(doc: &PdfDocument, index: u16, object: u32) -> Result<Vec<u8>, String> {
     let page = doc.pages().get(index as i32).map_err(|e| e.to_string())?;
-    let object = page.objects().get(object as _).map_err(|e| e.to_string())?;
-    let image = object.as_image_object().ok_or("pas une image")?;
-    // Image « traitée » : masque et couleurs appliqués, comme à l'écran ; sinon brute.
-    let img = image.get_processed_image(doc).or_else(|_| image.get_raw_image()).map_err(|e| e.to_string())?;
-    let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(png)
+    let mut png: Option<Result<Vec<u8>, String>> = None;
+    walk(&page, &mut |id, o, _| {
+        if id != object || png.is_some() {
+            return;
+        }
+        png = Some((|| {
+            let image = o.as_image_object().ok_or("pas une image")?;
+            // Image « traitée » : masque et couleurs appliqués, comme à l'écran ; sinon brute.
+            let img = image.get_processed_image(doc).or_else(|_| image.get_raw_image()).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            Ok(bytes)
+        })());
+    });
+    png.unwrap_or_else(|| Err("objet introuvable".into()))
 }
 
-/// Active ou désactive les objets masqués d'une page source, le temps d'un rendu.
+/// Active ou désactive les objets masqués d'une page source, le temps d'un rendu
+/// (formulaires compris).
 pub fn set_hidden_active(page: &PdfPage, hidden: &[u32], active: bool) {
-    for &i in hidden {
-        if let Ok(mut o) = page.objects().get(i as _) {
+    if hidden.is_empty() {
+        return;
+    }
+    walk(page, &mut |id, o, _| {
+        if hidden.contains(&id) {
             let _ = if active { o.set_active() } else { o.set_inactive() };
         }
-    }
+    });
 }
 
-/// Retire les objets masqués de la copie d'une page (enregistrement). Du plus grand numéro
-/// au plus petit : les numéros restants ne bougent pas pendant la suppression.
+/// Retire les objets masqués de la copie d'une page (enregistrement).
+///
+/// Premier niveau : du plus grand numéro au plus petit, les numéros restants ne bougent
+/// pas pendant la suppression. Dans un formulaire : l'objet est désactivé, ce qui l'exclut
+/// du contenu régénéré de la page (le formulaire est réécrit sans lui).
 pub fn remove_hidden(page: &mut PdfPage, hidden: &[u32]) -> Result<(), PdfiumError> {
-    let mut list = hidden.to_vec();
+    let nested: Vec<u32> = hidden.iter().copied().filter(|i| i & NESTED != 0).collect();
+    if !nested.is_empty() {
+        remove_nested(page, &nested)?;
+    }
+    let mut list: Vec<u32> = hidden.iter().copied().filter(|i| i & NESTED == 0).collect();
     list.sort_unstable();
     list.dedup();
     for &i in list.iter().rev() {
@@ -175,6 +260,70 @@ pub fn remove_hidden(page: &mut PdfPage, hidden: &[u32]) -> Result<(), PdfiumErr
             page.objects_mut().remove_object_at_index(i as _)?;
         }
     }
+    Ok(())
+}
+
+/// Retire des objets situés dans des formulaires.
+///
+/// PDFium ne réécrit pas le contenu d'un formulaire modifié : on « aplatit » donc chaque
+/// formulaire qui contient un objet à retirer. Ses objets sont déplacés sur la page, à sa
+/// place dans l'ordre d'empilement et avec sa transformation (même apparence), puis le
+/// formulaire vide est supprimé ; les objets à retirer, repérés d'abord (désactivés), sont
+/// ensuite supprimés de la page. Seuls les formulaires concernés sont aplatis : le reste du
+/// fichier garde sa structure. (Le découpage par le cadre du formulaire, presque toujours
+/// sans effet, n'est pas conservé.)
+fn remove_nested(page: &mut PdfPage, nested: &[u32]) -> Result<(), PdfiumError> {
+    // 1. Repérage : la marque reste attachée aux objets quand ils changent de parent.
+    walk(page, &mut |id, o, _| {
+        if nested.contains(&id) {
+            let _ = o.set_inactive();
+        }
+    });
+    // 2. Aplatissement des formulaires qui contiennent un objet repéré (un formulaire
+    // imbriqué devient de premier niveau et est traité au tour suivant).
+    for _ in 0..10_000 {
+        let Some(index) = page.objects().iter().position(|o| o.as_x_object_form_object().is_some_and(|f| contains_inactive(f, 0))) else { break };
+        flatten_form(page, index as PdfPageObjectIndex)?;
+    }
+    // 3. Suppression des objets repérés, du dernier au premier.
+    let marked: Vec<usize> = page.objects().iter().enumerate().filter(|(_, o)| !o.is_active().unwrap_or(true)).map(|(i, _)| i).collect();
+    for i in marked.into_iter().rev() {
+        page.objects_mut().remove_object_at_index(i as _)?;
+    }
+    page.regenerate_content()?;
+    Ok(())
+}
+
+/// Le formulaire contient-il (à n'importe quelle profondeur) un objet désactivé ?
+fn contains_inactive(form: &PdfPageXObjectFormObject, depth: usize) -> bool {
+    depth <= MAX_FORM_DEPTH
+        && (0..form.len()).any(|k| {
+            form.get(k).is_ok_and(|c| !c.is_active().unwrap_or(true) || c.as_x_object_form_object().is_some_and(|f| contains_inactive(f, depth + 1)))
+        })
+}
+
+/// Déplace les objets du formulaire `index` sur la page (juste après lui, dans l'ordre),
+/// transformés comme le formulaire, puis supprime le formulaire.
+fn flatten_form<'a>(page: &mut PdfPage<'a>, index: PdfPageObjectIndex) -> Result<(), PdfiumError> {
+    let (m, moved) = {
+        // Obtenu par `objects_mut` : l'objet vit aussi longtemps que le document, pas
+        // seulement que l'emprunt de la page (il faut ensuite modifier la page).
+        let mut form_object: PdfPageObject<'a> = page.objects_mut().get(index)?;
+        let m = matrix_of(&form_object);
+        let mut moved: Vec<PdfPageObject<'a>> = Vec::new();
+        if let Some(form) = form_object.as_x_object_form_object_mut() {
+            while !form.is_empty() {
+                let child = form.get(0)?;
+                moved.push(form.remove_object(child)?);
+            }
+        }
+        (m, moved)
+    };
+    for (k, child) in moved.into_iter().enumerate() {
+        let mut placed = page.objects_mut().insert_object_at_index(index + 1 + k as PdfPageObjectIndex, child)?;
+        placed.transform(m.a, m.b, m.c, m.d, m.e, m.f)?;
+    }
+    page.objects_mut().remove_object_at_index(index)?;
     Ok(())
 }
 

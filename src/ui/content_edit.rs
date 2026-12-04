@@ -91,6 +91,15 @@ fn items_of(app: &mut App, key: (SourceId, u16)) -> Option<Vec<ContentItem>> {
 
 /// Survol avec l'outil : encadre l'élément modifiable sous la souris.
 pub fn hover(app: &mut App, ui: &egui::Ui, i: usize, geom: PageGeom, p: (f32, f32)) {
+    hover_with(app, ui, i, geom, p, ("content.edit_text", "content.edit_image"), tk::ACCENT_RUST);
+}
+
+/// Survol avec la gomme « contenu » : encadre en rouge ce qui serait effacé.
+pub fn hover_erase(app: &mut App, ui: &egui::Ui, i: usize, geom: PageGeom, p: (f32, f32)) {
+    hover_with(app, ui, i, geom, p, ("content.erase_text", "content.erase_image"), tk::DANGER);
+}
+
+fn hover_with(app: &mut App, ui: &egui::Ui, i: usize, geom: PageGeom, p: (f32, f32), tips: (&str, &str), color: egui::Color32) {
     let page = app.doc.as_ref().unwrap().project.pages[i].clone();
     let Some(key) = source_of(&page) else { return };
     let Some(items) = items_of(app, key) else {
@@ -100,10 +109,10 @@ pub fn hover(app: &mut App, ui: &egui::Ui, i: usize, geom: PageGeom, p: (f32, f3
     if let Some(it) = item_at(&page, &items, &app.sources, p) {
         let (r, _) = item_rect(&page, &app.sources, it.rect);
         let rect = geom.rect(Rect::new(r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0));
-        ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(1.5, tk::ACCENT_RUST), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(1.5, color), egui::StrokeKind::Outside);
         let tip = match it.kind {
-            ContentKind::Text { .. } => app.lang.t("content.edit_text"),
-            ContentKind::Image => app.lang.t("content.edit_image"),
+            ContentKind::Text { .. } => app.lang.t(tips.0),
+            ContentKind::Image => app.lang.t(tips.1),
         };
         egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("content_tip"), |ui| {
             ui.label(tip);
@@ -148,6 +157,22 @@ pub fn click(app: &mut App, i: usize, p: (f32, f32)) {
             app.viewer.content.image = Some(PendingImage { page_uid: page.uid, objects: it.objects.clone(), rect: r, rx });
         }
     }
+}
+
+/// Gomme « contenu » : le texte (ligne) ou l'image d'origine cliqué est retiré du PDF
+/// (masqué à l'écran, supprimé à l'enregistrement), sans remplaçant. Ctrl+Z le rend.
+pub fn erase(app: &mut App, i: usize, p: (f32, f32)) {
+    let page = app.doc.as_ref().unwrap().project.pages[i].clone();
+    let Some(key) = source_of(&page) else {
+        let msg = if matches!(page.source, PageSource::Pdf { .. }) { "content.rotated" } else { "content.blank" };
+        app.toasts.push(Tone::Info, app.lang.t(msg), String::new());
+        return;
+    };
+    let Some(items) = items_of(app, key) else { return };
+    let Some(it) = item_at(&page, &items, &app.sources, p) else { return };
+    let objects = it.objects.clone();
+    let page = &mut app.doc.as_mut().unwrap().edit().pages[i];
+    page.hidden.extend(objects.into_iter().filter(|o| !page.hidden.contains(o)).collect::<Vec<_>>());
 }
 
 /// Masque les objets d'origine et ajoute leur remplaçant, en une seule étape d'annulation.
