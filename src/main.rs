@@ -21,6 +21,7 @@ mod model;
 mod paper;
 mod print;
 mod recovery;
+mod reflow;
 mod richtext;
 mod split;
 mod stamp;

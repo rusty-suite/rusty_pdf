@@ -129,6 +129,62 @@ pub fn write_images(pdfium: &'static Pdfium, paths: &[std::path::PathBuf], o: &C
     Ok(out)
 }
 
+/// Page `index` de `doc` remise en page au format `size` (points), texte réadapté (voir
+/// `crate::reflow`) : octets d'un PDF d'une ou plusieurs pages. `no_text` si la page n'a
+/// aucun texte lisible (page scannée).
+pub fn reflow_page(pdfium: &'static Pdfium, doc: &PdfDocument, index: u16, size: (f32, f32)) -> Result<Vec<u8>, String> {
+    use super::content::{self, ContentKind};
+    use crate::reflow::{self, Piece};
+    let page = doc.pages().get(index as i32).map_err(err)?;
+    // Taille de la page vue : les rectangles du contenu en sont des fractions.
+    let (pw, ph) = (page.width().value, page.height().value);
+    drop(page);
+    let items = content::page_content(doc, index).map_err(err)?;
+    // Images de la page écrites à part le temps de la mise en page (la conversion les lit
+    // depuis un fichier), effacées ensuite.
+    let dir = std::env::temp_dir().join(format!("rusty_pdf_reflow_{}_{index}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut pieces = Vec::new();
+    for (n, it) in items.iter().enumerate() {
+        let [l, t, w, h] = it.rect;
+        match &it.kind {
+            ContentKind::Text { text, size, serif, mono, bold, italic, .. } => pieces.push(Piece::Text {
+                x: l * pw,
+                top: t * ph,
+                right: (l + w) * pw,
+                bottom: (t + h) * ph,
+                text: text.clone(),
+                size: *size,
+                bold: *bold,
+                italic: *italic,
+                serif: *serif,
+                mono: *mono,
+            }),
+            ContentKind::Image => {
+                let Some(&object) = it.objects.first() else { continue };
+                if let Ok(png) = content::object_image(doc, index, object) {
+                    let path = dir.join(format!("image_{n}.png"));
+                    if std::fs::write(&path, png).is_ok() {
+                        pieces.push(Piece::Image { top: t * ph, path });
+                    }
+                }
+            }
+        }
+    }
+    let result = (|| {
+        if !pieces.iter().any(|p| matches!(p, Piece::Text { text, .. } if !text.trim().is_empty())) {
+            return Err("no_text".to_string());
+        }
+        let margin = pieces.iter().filter_map(|p| if let Piece::Text { x, .. } = p { Some(*x) } else { None }).fold(f32::MAX, f32::min);
+        let options = reflow::options(&pieces, size, margin);
+        let blocks = reflow::blocks(pieces, pw);
+        let pages = layout::layout(&blocks, options);
+        write_layout(pdfium, &pages, size)?.save_to_bytes().map_err(err)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 /// Convertit un fichier (Markdown, texte, image, bureautique) en octets PDF.
 pub fn convert_file(pdfium: &'static Pdfium, path: &Path, o: &ConvertOptions) -> Result<Vec<u8>, String> {
     match convert::kind_of(path) {

@@ -29,11 +29,14 @@ pub struct PagesState {
     pub paper: Paper,
     pub orientation: Orientation,
     pub fit: Fit,
+    /// « Réadapter le texte » : le texte des pages est remis en page au nouveau format
+    /// (`crate::reflow`) au lieu d'être réduit ou agrandi.
+    pub reflow: bool,
 }
 
 impl Default for PagesState {
     fn default() -> Self {
-        PagesState { selected: vec![], anchor: None, thumb: 150.0, drop_at: None, dragging: false, paper: Paper::A4, orientation: Orientation::Portrait, fit: Fit::Contain }
+        PagesState { selected: vec![], anchor: None, thumb: 150.0, drop_at: None, dragging: false, paper: Paper::A4, orientation: Orientation::Portrait, fit: Fit::Contain, reflow: false }
     }
 }
 
@@ -279,13 +282,23 @@ pub fn actions_bar(ui: &mut egui::Ui, lang: &Lang, state: &mut PagesState, has_s
         ui.label(Text::Label.rich(lang.t("pages.format")).color(tk::TEXT_SECONDARY));
         paper_select(ui, "pages_paper", lang, &mut state.paper);
         orientation_select(ui, "pages_orientation", lang, &mut state.orientation);
-        let fits = [lang.t("pages.fit_contain"), lang.t("pages.fit_actual")];
-        let mut f = if state.fit == Fit::Contain { 0 } else { 1 };
+        let fits = [lang.t("pages.fit_contain"), lang.t("pages.fit_actual"), lang.t("pages.fit_reflow")];
+        let mut f = if state.reflow {
+            2
+        } else if state.fit == Fit::Contain {
+            0
+        } else {
+            1
+        };
         if ui_kit::select(ui, "pages_fit", &mut f, &fits) {
-            state.fit = if f == 0 { Fit::Contain } else { Fit::Actual };
+            state.reflow = f == 2;
+            if f < 2 {
+                state.fit = if f == 0 { Fit::Contain } else { Fit::Actual };
+            }
         }
         ui.add_enabled_ui(has_selection, |ui| {
-            if ui_kit::button_icon(ui, icons::RESIZE, &lang.t("pages.apply_format"), ButtonKind::Secondary).on_hover_text(lang.t("pages.apply_format_help")).clicked() {
+            let help = lang.t(if state.reflow { "pages.reflow_help" } else { "pages.apply_format_help" });
+            if ui_kit::button_icon(ui, icons::RESIZE, &lang.t("pages.apply_format"), ButtonKind::Secondary).on_hover_text(help).clicked() {
                 a = Some(PageAction::Resize);
             }
             if ui_kit::button(ui, &lang.t("pages.original_size"), ButtonKind::Quiet).clicked() {
@@ -339,6 +352,8 @@ pub fn apply(action: &PageAction, project: &mut Project, history: &mut History, 
             project.pages.insert(at, page);
             true
         }
+        // Texte réadapté : travail du moteur, mené par l'application (`App::start_reflow`).
+        PageAction::Resize if state.reflow => false,
         PageAction::Resize => {
             history.record(project);
             let size = state.paper.size_pt(state.orientation);
@@ -396,6 +411,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     let path = doc.project.path.clone();
                     app.split.open_for(path.as_deref(), &title, n_sel > 0);
                 }
+                PageAction::Resize if app.pages.reflow => app.start_reflow(),
                 PageAction::Extract => {
                     let project = extract(&app.doc.as_ref().unwrap().project, &app.pages);
                     let name = format!("{}_{}.pdf", app.doc.as_ref().unwrap().title(&lang).trim_end_matches(".pdf"), lang.t("pages.extract_suffix"));

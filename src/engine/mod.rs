@@ -80,6 +80,8 @@ enum Job {
     ConvertImages { paths: Vec<PathBuf>, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
     Stamp { files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>, options: StampOptions, events: Sender<StampEvent>, reply: Sender<Result<StampReport, EngineError>> },
     Search { src: SourceId, query: String, reply: Sender<Result<Vec<SearchHit>, EngineError>> },
+    /// Page remise en page à un autre format, texte réadapté : octets PDF.
+    Reflow { src: SourceId, index: u16, size: (f32, f32), reply: Sender<Result<Vec<u8>, EngineError>> },
     /// Tests : PDF dont la page 1 ne contient qu'un formulaire (XObject) reprenant la
     /// première page de `src`, réduit et décalé (comme les PDF produits par des outils).
     #[cfg(test)]
@@ -183,6 +185,11 @@ impl Engine {
         self.send(|reply| Job::ContentImage { src, index, object, reply })
     }
 
+    /// Page `index` de `src` remise en page au format `size` (texte réadapté).
+    pub fn reflow(&self, src: SourceId, index: u16, size: (f32, f32)) -> Reply<Vec<u8>> {
+        self.send(|reply| Job::Reflow { src, index, size, reply })
+    }
+
     pub fn search(&self, src: SourceId, query: String) -> Reply<Vec<SearchHit>> {
         self.send(|reply| Job::Search { src, query, reply })
     }
@@ -203,6 +210,7 @@ fn fail_all(rx: Receiver<Job>, e: String) {
             Job::Save { reply, .. } => drop(reply.send(f(&e))),
             Job::Stamp { reply, .. } => drop(reply.send(f(&e))),
             Job::Search { reply, .. } => drop(reply.send(f(&e))),
+            Job::Reflow { reply, .. } => drop(reply.send(f(&e))),
             Job::Content { reply, .. } => drop(reply.send(f(&e))),
             Job::ContentImage { reply, .. } => drop(reply.send(f(&e))),
             Job::Close(_) => {}
@@ -323,6 +331,10 @@ impl Worker {
             }
             Job::Search { src, query, reply } => {
                 let _ = reply.send(self.search(src, &query));
+            }
+            Job::Reflow { src, index, size, reply } => {
+                let r = self.docs.get(&src).ok_or_else(|| "document fermé".to_string()).and_then(|d| compose::reflow_page(self.pdfium, d, index, size));
+                let _ = reply.send(r.map_err(EngineError::Failed));
             }
         }
     }
