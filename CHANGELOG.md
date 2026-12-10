@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Pages : nouveau mode « Remettre en page le texte » dans l'ajustement au format. Une page paysage peut passer en portrait (et inversement) : le texte est recomposé à la largeur de la nouvelle page au lieu d'être réduit. Les titres, paragraphes, listes à puces et images sont conservés. Les pages sans texte, ou avec annotations ou éléments masqués, restent inchangées et un message le signale.
+
 ## [0.12.1] - 2026-12-04
 
 ### Modifié
