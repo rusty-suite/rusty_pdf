@@ -266,3 +266,41 @@ fn imported_font_is_embedded() {
     // Police intégrée au fichier : plus lourd qu'un PDF en police standard.
     assert!(std::fs::metadata(&out).unwrap().len() > 50_000);
 }
+
+/// Page paysage → portrait, texte réadapté : format portrait, même texte (titre,
+/// paragraphe, liste), retrouvé par la recherche, et aucune page vide.
+#[test]
+fn landscape_page_becomes_portrait_with_reflowed_text() {
+    let (e, dir) = engine();
+    let p = dir.path().join("paysage.md");
+    let para = "Le contrôle annuel du poste couvre le matériel, le câblage et les logiciels installés. ".repeat(8);
+    std::fs::write(&p, format!("# Rapport de visite\n\n{para}\n\n- Premier point vérifié\n- Second point vérifié\n")).unwrap();
+    let options = ConvertOptions { orientation: Orientation::Landscape, page_numbers: false, ..ConvertOptions::default() };
+    let landscape = wait(e.convert(p, options)).unwrap();
+    let src = wait(e.open_bytes("paysage.pdf".into(), None, landscape)).unwrap();
+    assert!(src.pages[0].0 > src.pages[0].1, "source en paysage");
+    let portrait = Paper::A4.size_pt(Orientation::Portrait);
+    let bytes = wait(e.reflow(src.id, 0, portrait)).unwrap();
+    // Résultat à relire avec un autre outil (facultatif).
+    if let Ok(path) = std::env::var("RUSTY_PDF_REFLOW_OUT") {
+        std::fs::write(path, &bytes).unwrap();
+    }
+    let out = wait(e.open_bytes("portrait.pdf".into(), None, bytes)).unwrap();
+    let (w, h) = out.pages[0];
+    assert!(w < h && (w - portrait.0).abs() < 1.0, "portrait : {w} × {h}");
+    for word in ["Rapport de visite", "câblage", "Second point vérifié"] {
+        assert!(!wait(e.search(out.id, word.into())).unwrap().is_empty(), "« {word} » perdu");
+    }
+    // Même corps de texte : le paragraphe occupe plus de lignes en portrait qu'en paysage.
+    let lines = |id| wait(e.content(id, 0)).unwrap().iter().filter(|c| matches!(c.kind, content::ContentKind::Text { .. })).count();
+    assert!(lines(out.id) > lines(src.id), "le texte doit être remis à la ligne");
+}
+
+/// Page sans texte lisible (scan) : refus explicite, rien n'est remplacé.
+#[test]
+fn page_without_text_is_not_reflowed() {
+    let (e, _dir) = engine();
+    let blank = wait(e.compose(Project { pages: vec![PageRef::blank((842.0, 595.0))], path: None })).unwrap();
+    let src = wait(e.open_bytes("vide.pdf".into(), None, blank)).unwrap();
+    assert!(matches!(wait(e.reflow(src.id, 0, (595.0, 842.0))), Err(EngineError::Failed(m)) if m == "no_text"));
+}

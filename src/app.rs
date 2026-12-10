@@ -174,6 +174,15 @@ pub enum OpenPurpose {
     Insert { at: usize },
     /// Copie de récupération rouverte (voir `App::restoring`).
     Restore,
+    /// Page `uid` remise en page (texte réadapté) : remplacée par les pages de ce PDF.
+    Replace { uid: u64 },
+}
+
+/// Page en cours de remise en page par le moteur (texte réadapté).
+pub struct Reflowing {
+    uid: u64,
+    name: String,
+    rx: Reply<Vec<u8>>,
 }
 
 pub struct Opening {
@@ -321,6 +330,8 @@ pub struct App {
     /// Bilan de la file : (enregistrés, échecs, total, dossier).
     queue_report: (usize, usize, usize, Option<PathBuf>),
     pub opening: Vec<Opening>,
+    /// Pages en cours de remise en page (format changé, texte réadapté).
+    pub reflowing: Vec<Reflowing>,
     pub password: Option<PasswordPrompt>,
     pub confirm: Option<Confirm>,
     saving: Option<Saving>,
@@ -396,6 +407,7 @@ impl App {
             save_queue: vec![],
             queue_report: (0, 0, 0, None),
             opening: vec![],
+            reflowing: vec![],
             password: None,
             confirm: None,
             saving: None,
@@ -597,6 +609,40 @@ impl App {
                 // Pas encore de document : ce PDF le devient.
                 None => self.opened(path, OpenPurpose::Document, info),
             },
+            OpenPurpose::Replace { uid } => {
+                let Some(doc) = self.doc.as_mut() else { return };
+                // Page supprimée entre-temps : rien à remplacer.
+                let Some(at) = doc.project.pages.iter().position(|p| p.uid == uid) else { return };
+                let project = doc.edit();
+                project.remove_pages(&[uid]);
+                project.insert_source(&info, Some(at));
+                doc.owned.push(id);
+                let text = self.lang.tf("pages.reflow_done_text", &[("count", &info.pages.len().to_string())]);
+                self.toasts.push(Tone::Success, self.lang.t("pages.reflow_done"), text);
+            }
+        }
+    }
+
+    /// Format des pages sélectionnées changé **avec texte réadapté** : chaque page est
+    /// remise en page par le moteur, puis remplacée par le résultat (une ou plusieurs pages).
+    /// Une page déjà modifiée ici (éléments ajoutés, texte d'origine changé) est laissée
+    /// telle quelle : ses changements ne seraient pas repris.
+    pub fn start_reflow(&mut self) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        let size = self.pages.paper.size_pt(self.pages.orientation);
+        let mut skipped = 0;
+        for i in self.pages.indices(&doc.project) {
+            let p = &doc.project.pages[i];
+            match p.source {
+                crate::model::PageSource::Pdf { src, index } if p.overlays.is_empty() && p.hidden.is_empty() => {
+                    let name = format!("{}-{}.pdf", self.lang.t("pages.reflow_name"), i + 1);
+                    self.reflowing.push(Reflowing { uid: p.uid, name, rx: self.engine.reflow(src, index, size) });
+                }
+                _ => skipped += 1,
+            }
+        }
+        if skipped > 0 {
+            self.toasts.push(Tone::Warning, self.lang.t("pages.reflow_skipped"), self.lang.tf("pages.reflow_skipped_text", &[("count", &skipped.to_string())]));
         }
     }
 
@@ -853,6 +899,32 @@ impl App {
                 }
             }
         }
+        // Pages remises en page : le PDF obtenu est ouvert, puis remplace la page.
+        let mut finished = vec![];
+        for (i, r) in self.reflowing.iter().enumerate() {
+            if let Ok(res) = r.rx.try_recv() {
+                finished.push((i, res));
+            }
+        }
+        for (i, res) in finished.into_iter().rev() {
+            let r = self.reflowing.remove(i);
+            match res {
+                Ok(bytes) => {
+                    let rx = self.engine.open_bytes(r.name.clone(), None, bytes);
+                    self.opening.push(Opening { path: PathBuf::from(&r.name), purpose: OpenPurpose::Replace { uid: r.uid }, rx });
+                }
+                Err(EngineError::Failed(m)) if m == "no_text" => {
+                    self.toasts.push(Tone::Warning, self.lang.t("pages.reflow_failed"), self.lang.t("pages.reflow_no_text"));
+                }
+                Err(e) => {
+                    let text = match e {
+                        EngineError::Failed(m) => m,
+                        EngineError::Password => String::new(),
+                    };
+                    self.toasts.push(Tone::Error, self.lang.t("pages.reflow_failed"), text);
+                }
+            }
+        }
         if let Some(result) = self.saving.as_ref().and_then(|s| s.rx.try_recv().ok()) {
             let s = self.saving.take().unwrap();
             let name = s.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -908,7 +980,7 @@ impl App {
         ui::print::poll(self, now);
         ui::viewer::poll(self);
         // Logo : tourne pendant une ouverture ou un enregistrement.
-        let busy = !self.opening.is_empty() || self.saving.is_some();
+        let busy = !self.opening.is_empty() || !self.reflowing.is_empty() || self.saving.is_some();
         if busy && !self.working {
             self.working = true;
             self.logo.start(now);
