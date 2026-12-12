@@ -133,3 +133,57 @@ impl Engine {
         }
     }
 }
+
+/// Essais avec le vrai modèle (téléchargé une fois, ~491 Mo) : lancés à la main avec
+/// `RUSTY_PDF_MODELS_DIR=<dossier> cargo test --release -- --ignored real_model`.
+#[cfg(test)]
+mod real_model {
+    use super::*;
+    use crate::translate::catalog::MODELS;
+    use crate::translate::download::Progress;
+
+    fn engine() -> Engine {
+        let dir = PathBuf::from(std::env::var("RUSTY_PDF_MODELS_DIR").expect("RUSTY_PDF_MODELS_DIR"));
+        let m = &MODELS[0];
+        if !download::installed(m, &dir) {
+            download::download(m, &dir, &Progress::default()).expect("téléchargement vérifié");
+        }
+        Engine::new(m, &dir)
+    }
+
+    #[test]
+    #[ignore]
+    fn real_model_tokenizer_matches_qwen() {
+        let e = engine();
+        let no = AtomicBool::new(false);
+        let mut g = e.loaded.lock().unwrap();
+        *g = Some(e.load(&no).expect("chargement"));
+        let m = g.as_ref().unwrap();
+        // Identifiants de référence du tokenizer officiel de Qwen2.5.
+        assert_eq!(m.tok.encode("Hello world"), vec![9707, 1879]);
+        assert_eq!((m.im_start, m.im_end), (151644, 151645));
+        for s in ["Bonjour, comment allez-vous ?", "Grüße — 中文 😀\n  x", "  deux  espaces"] {
+            assert_eq!(m.tok.decode(&m.tok.encode(s)), s);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn real_model_translates() {
+        let e = engine();
+        let no = AtomicBool::new(false);
+        let cases = [
+            ("Bonjour, comment allez-vous ?", "English"),
+            ("Le chat dort sur le canapé.", "Deutsch"),
+            ("The meeting is postponed until next Monday.", "Français"),
+        ];
+        for (text, target) in cases {
+            let t0 = std::time::Instant::now();
+            let out = crate::translate::translate_text(&e, text, target, &no, &|_, _| {}).expect("traduction");
+            eprintln!("[{target}] {text} -> {out}  ({:.1} s)", t0.elapsed().as_secs_f32());
+            assert!(!out.is_empty() && out != text);
+        }
+        let out = crate::translate::translate_text(&e, "Bonjour, comment allez-vous ?", "English", &no, &|_, _| {}).unwrap().to_lowercase();
+        assert!(out.contains("hello") || out.contains("good"), "{out}");
+    }
+}
