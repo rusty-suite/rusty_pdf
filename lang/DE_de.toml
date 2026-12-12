@@ -459,6 +459,12 @@ undo = "Rückgängig"
 redo = "Wiederholen"
 
 [translate]
+bubble_translation = "Übersetzung · {lang}"
+bubble_correction = "Korrektur"
+close = "Schließen (Esc): Das Dokument wird nicht geändert"
+replace = "Ersetzen"
+replace_tooltip = "Text im Textfeld durch dieses Ergebnis ersetzen (rückgängig machbar)"
+copy = "Kopieren"
 correct_tooltip = "Rechtschreibung und Grammatik des markierten Textes (oder des ganzen Textfelds) mit dem integrierten Sprachmodell korrigieren"
 correcting = "Wird korrigiert…"
 corrected = "Text korrigiert"
@@ -508,3 +514,7 @@ remove = "Dieses Modell entfernen"
 choose = "Modell wählen oder herunterladen…"
 gb = "{n} GB"
 mb = "{n} MB"
+
+[select]
+copy = "Markierten Text kopieren (Strg+C)"
+copied = "Text kopiert"

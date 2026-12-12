@@ -8,10 +8,12 @@ mod compose;
 mod content;
 mod draw;
 mod library;
+mod text;
 
 pub use compose::{stamp_preview, write_atomic};
 pub use content::{ContentItem, ContentKind};
 pub use library::BUILD as PDFIUM_BUILD;
+pub use text::TextChar;
 
 use crate::convert::ConvertOptions;
 use crate::model::{Project, SourceId, SourceInfo};
@@ -80,6 +82,8 @@ enum Job {
     ConvertImages { paths: Vec<PathBuf>, options: ConvertOptions, reply: Sender<Result<Vec<u8>, EngineError>> },
     Stamp { files: Vec<(PathBuf, PathBuf, Option<PathBuf>)>, options: StampOptions, events: Sender<StampEvent>, reply: Sender<Result<StampReport, EngineError>> },
     Search { src: SourceId, query: String, reply: Sender<Result<Vec<SearchHit>, EngineError>> },
+    /// Texte d'origine d'une page, caractère par caractère (sélection, copie).
+    PageText { src: SourceId, index: u16, reply: Sender<Result<Vec<TextChar>, EngineError>> },
     /// Page remise en page à un autre format, texte réadapté : octets PDF.
     Reflow { src: SourceId, index: u16, size: (f32, f32), reply: Sender<Result<Vec<u8>, EngineError>> },
     /// Tests : PDF dont la page 1 ne contient qu'un formulaire (XObject) reprenant la
@@ -193,6 +197,11 @@ impl Engine {
     pub fn search(&self, src: SourceId, query: String) -> Reply<Vec<SearchHit>> {
         self.send(|reply| Job::Search { src, query, reply })
     }
+
+    /// Caractères de la page `index` de `src`, avec leur place dans la page vue.
+    pub fn page_text(&self, src: SourceId, index: u16) -> Reply<Vec<TextChar>> {
+        self.send(|reply| Job::PageText { src, index, reply })
+    }
 }
 
 /// PDFium absent : toutes les demandes échouent avec la même explication.
@@ -210,6 +219,7 @@ fn fail_all(rx: Receiver<Job>, e: String) {
             Job::Save { reply, .. } => drop(reply.send(f(&e))),
             Job::Stamp { reply, .. } => drop(reply.send(f(&e))),
             Job::Search { reply, .. } => drop(reply.send(f(&e))),
+            Job::PageText { reply, .. } => drop(reply.send(f(&e))),
             Job::Reflow { reply, .. } => drop(reply.send(f(&e))),
             Job::Content { reply, .. } => drop(reply.send(f(&e))),
             Job::ContentImage { reply, .. } => drop(reply.send(f(&e))),
@@ -332,6 +342,9 @@ impl Worker {
             Job::Search { src, query, reply } => {
                 let _ = reply.send(self.search(src, &query));
             }
+            Job::PageText { src, index, reply } => {
+                let _ = reply.send(self.page_text(src, index));
+            }
             Job::Reflow { src, index, size, reply } => {
                 let r = self.docs.get(&src).ok_or_else(|| "document fermé".to_string()).and_then(|d| compose::reflow_page(self.pdfium, d, index, size));
                 let _ = reply.send(r.map_err(EngineError::Failed));
@@ -362,21 +375,13 @@ impl Worker {
         let doc = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into()))?;
         let mut hits = vec![];
         for (i, page) in doc.pages().iter().enumerate() {
-            let (w, h) = (page.width().value, page.height().value);
-            let rot = page.rotation().map(draw::rotation_of).unwrap_or_default();
-            let b = draw::visible_box(&page);
+            let map = text::ViewMap::of(&page);
             let text = page.text().map_err(EngineError::from_pdfium)?;
             let search = text.search(query, &PdfSearchOptions::new()).map_err(EngineError::from_pdfium)?;
             let mut rects = vec![];
             for segments in search.iter(PdfSearchDirection::SearchForward) {
                 for seg in segments.iter() {
-                    let r = seg.bounds();
-                    // Espace utilisateur → page vue (haut-gauche), en fractions.
-                    let m = crate::geometry::Matrix::translate(-b.0, -b.1).then(crate::geometry::Matrix::rotate_box(rot, b.2, b.3));
-                    let (x0, y0) = m.apply(r.left().value, r.bottom().value);
-                    let (x1, y1) = m.apply(r.right().value, r.top().value);
-                    let (l, r_, bt, t) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
-                    rects.push([l / w, (h - t) / h, (r_ - l) / w, (t - bt) / h]);
+                    rects.push(map.rect(&seg.bounds()));
                 }
             }
             if !rects.is_empty() {

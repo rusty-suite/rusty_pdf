@@ -301,7 +301,8 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
     let mut size_changed = false;
     let (mut toggles, mut color_changed) = (vec![], false);
     let (mut new_align, mut new_list) = (None, None);
-    let mut menu = super::translate::Menu::load(app);
+    let target = text_target(app);
+    let mut menu = super::translate::Menu::load(app, target.is_some());
     let mut text_task = None;
     ui.horizontal_wrapped(|ui| {
         changed_family = family_select(ui, "rich_family", &lang, &mut s.font.family);
@@ -336,9 +337,10 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
         text_task = super::translate::menu(ui, &lang, &mut menu);
     });
     menu.store(app);
-    if let Some(task) = text_task {
+    // Le résultat s'affiche dans une bulle sous la zone : rien n'est remplacé sans « Remplacer ».
+    if let (Some(task), Some(target)) = (text_task, target) {
         let ctx = ui.ctx().clone();
-        super::translate::start(app, &ctx, task);
+        super::translate::start(app, &ctx, task, super::translate::Source::Box(target));
     }
     // Chaque réglage ne change que sa propre propriété : un mot gras reste gras quand on
     // change la couleur de toute la sélection.

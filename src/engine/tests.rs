@@ -304,3 +304,28 @@ fn page_without_text_is_not_reflowed() {
     let src = wait(e.open_bytes("vide.pdf".into(), None, blank)).unwrap();
     assert!(matches!(wait(e.reflow(src.id, 0, (595.0, 842.0))), Err(EngineError::Failed(m)) if m == "no_text"));
 }
+
+/// Texte d'origine lu pour la sélection : caractères dans l'ordre, rectangles dans la page
+/// (fractions), mot et lignes retrouvés par `textsel` comme à l'écran.
+#[test]
+fn page_text_selects_words_and_lines() {
+    let (e, dir) = engine();
+    let bytes = md_pdf(&e, dir.path(), "Bonjour le monde\n\nDeuxième ligne", Paper::A4);
+    let info = wait(e.open_bytes("sel.pdf".into(), None, bytes)).unwrap();
+    let chars = wait(e.page_text(info.id, 0)).unwrap();
+    let all: String = chars.iter().map(|c| c.ch).collect();
+    assert!(all.contains("Bonjour le monde") && all.contains("Deuxième ligne"), "{all:?}");
+    // Rectangles visibles dans la page, en haut de la page (titre en tête).
+    let b = chars.iter().position(|c| c.ch == 'B').unwrap();
+    let r = chars[b].rect;
+    assert!(r[0] > 0.0 && r[0] < 0.5 && r[1] > 0.0 && r[1] < 0.3 && r[2] > 0.0 && r[3] > 0.0, "{r:?}");
+    // Point au centre du « B » : caractère trouvé, double-clic = le mot entier.
+    let i = crate::textsel::char_at(&chars, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), 0.001).unwrap();
+    let (a, z) = crate::textsel::word(&chars, i);
+    assert_eq!(crate::textsel::text(&chars, a, z), "Bonjour");
+    // Tout le texte (avec le numéro de page ajouté par la conversion) : une ligne de texte
+    // et un bandeau de surlignage par ligne de la page.
+    let end = chars.len() - 1;
+    assert_eq!(crate::textsel::text(&chars, 0, end), "Bonjour le monde\nDeuxième ligne\n1 / 1");
+    assert_eq!(crate::textsel::rects(&chars, 0, end).len(), 3);
+}

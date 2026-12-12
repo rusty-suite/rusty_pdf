@@ -1,11 +1,15 @@
 //! Interface de la traduction et de la correction intégrées (voir `crate::translate`) :
-//! boutons de la barre de texte, choix et téléchargement du modèle, travail en
-//! arrière-plan, paramètres.
+//! boutons des barres de texte, choix et téléchargement du modèle, travail en
+//! arrière-plan, bulle de résultat, paramètres.
 //!
-//! Le résultat remplace le texte visé (sélection en saisie, sinon toute la zone), en une
-//! étape d'annulation. Si la zone a changé pendant le calcul, rien n'est écrasé : le
-//! résultat part dans le presse-papiers.
+//! Le texte vient d'une zone de texte (sélection en saisie, sinon toute la zone) ou du
+//! texte d'origine sélectionné sur la page (`text_select`). Le résultat s'affiche dans une
+//! bulle posée par-dessus la page, comme un calque : le document ne change pas tant
+//! qu'on ne clique pas « Remplacer » (zones de texte seulement, une étape d'annulation).
+//! Si la zone a changé pendant le calcul, rien n'est écrasé : le résultat part dans le
+//! presse-papiers.
 
+use super::page_view::PageGeom;
 use super::text_edit::{self, TextTarget};
 use crate::app::App;
 use crate::lang::Lang;
@@ -15,7 +19,8 @@ use crate::translate::engine::Engine;
 use crate::translate::system::{self, Fit, Resources};
 use crate::translate::{self, Error, Msg, Task, LANGUAGES};
 use rusty_ui::icons::phosphor as ph;
-use rusty_ui::{self as ui_kit, tokens as tk, Text, Tone};
+use egui::Vec2;
+use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -31,11 +36,46 @@ pub struct TranslateState {
     engine: Option<Arc<Engine>>,
     dialog: Option<Dialog>,
     download: Option<DownloadJob>,
+    /// Résultat affiché par-dessus la page, en attente de « Remplacer » ou de fermeture.
+    bubble: Option<Bubble>,
+}
+
+/// Texte d'où vient le travail.
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// Zone de texte ajoutée (modifiable) : le résultat peut la remplacer.
+    Box(TextTarget),
+    /// Texte d'origine sélectionné sur la page : lecture seule, le résultat se copie.
+    /// `rect` : place de la sélection, en fractions de la page.
+    Selection { page: usize, rect: [f32; 4], text: String },
+}
+
+impl Source {
+    fn text(&self) -> &str {
+        match self {
+            Source::Box(t) => &t.text,
+            Source::Selection { text, .. } => text,
+        }
+    }
+
+    fn page(&self) -> usize {
+        match self {
+            Source::Box(t) => t.page,
+            Source::Selection { page, .. } => *page,
+        }
+    }
+}
+
+/// Résultat prêt.
+struct Bubble {
+    source: Source,
+    task: Task,
+    text: String,
 }
 
 struct Job {
     task: Task,
-    target: TextTarget,
+    source: Source,
     rx: Receiver<Msg>,
     cancel: Arc<AtomicBool>,
     progress: (usize, usize),
@@ -47,7 +87,7 @@ struct Dialog {
     resources: Resources,
     /// Travail à lancer dès la fin du téléchargement (ouverte depuis « Traduire » ou
     /// « Corriger »).
-    then: Option<Task>,
+    then: Option<(Task, Source)>,
 }
 
 struct DownloadJob {
@@ -59,6 +99,17 @@ struct DownloadJob {
 impl TranslateState {
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Nouveau document : travail arrêté, bulle retirée (ils visaient l'ancien).
+    pub fn forget(&mut self) {
+        if let Some(j) = self.job.take() {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+        self.bubble = None;
+        if let Some(d) = self.dialog.as_mut() {
+            d.then = None;
+        }
     }
 }
 
@@ -97,9 +148,10 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub fn load(app: &App) -> Self {
+    /// `enabled` : un texte est visé (sinon les boutons sont grisés, avec une aide).
+    pub fn load(app: &App, enabled: bool) -> Self {
         Self {
-            enabled: text_edit::text_target(app).is_some(),
+            enabled,
             progress: app.translate.job.as_ref().map(|j| j.progress),
             working: match app.translate.job.as_ref().map(|j| &j.task) {
                 Some(Task::Correct) => "translate.correcting",
@@ -187,10 +239,10 @@ fn engine_for(app: &mut App, m: &'static ModelInfo) -> Arc<Engine> {
     }
 }
 
-/// Lance le travail sur le texte visé (traduction ou correction) ; sans modèle, propose
-/// d'abord d'en télécharger un.
-pub fn start(app: &mut App, ctx: &egui::Context, task: Task) {
-    if app.translate.busy() || text_edit::text_target(app).is_none() {
+/// Lance le travail sur `source` (traduction ou correction) ; sans modèle, propose
+/// d'abord d'en télécharger un. Une bulle encore ouverte est remplacée.
+pub fn start(app: &mut App, ctx: &egui::Context, task: Task, source: Source) {
+    if app.translate.busy() || source.text().trim().is_empty() {
         return;
     }
     if let Task::Translate(target) = &task {
@@ -200,14 +252,14 @@ pub fn start(app: &mut App, ctx: &egui::Context, task: Task) {
         }
     }
     let Some(model) = ready_model(app) else {
-        open_dialog(app, Some(task));
+        open_dialog(app, Some((task, source)));
         return;
     };
-    let Some(t) = text_edit::text_target(app) else { return };
     let engine = engine_for(app, model);
     let cancel = Arc::new(AtomicBool::new(false));
-    let rx = translate::spawn(engine, t.text.clone(), task.clone(), cancel.clone(), ctx.clone());
-    app.translate.job = Some(Job { task, target: t, rx, cancel, progress: (0, 0) });
+    let rx = translate::spawn(engine, source.text().to_string(), task.clone(), cancel.clone(), ctx.clone());
+    app.translate.bubble = None;
+    app.translate.job = Some(Job { task, source, rx, cancel, progress: (0, 0) });
 }
 
 /// Message d'erreur clair.
@@ -225,11 +277,11 @@ pub fn error_text(lang: &Lang, e: &Error) -> String {
 
 /// Avancement et arrivée d'une traduction ou d'un téléchargement.
 pub fn poll(app: &mut App, ctx: &egui::Context) {
-    poll_job(app, ctx);
+    poll_job(app);
     poll_download(app, ctx);
 }
 
-fn poll_job(app: &mut App, ctx: &egui::Context) {
+fn poll_job(app: &mut App) {
     let Some(job) = app.translate.job.as_mut() else { return };
     let mut result = None;
     loop {
@@ -251,21 +303,11 @@ fn poll_job(app: &mut App, ctx: &egui::Context) {
     let lang = app.lang.clone();
     match result {
         // Correction sans changement : rien à remplacer (pas d'étape d'annulation vide).
-        Ok(text) if job.task == Task::Correct && text == job.target.text => {
+        Ok(text) if job.task == Task::Correct && text == job.source.text() => {
             app.toasts.push(Tone::Info, lang.t("translate.no_mistake"), String::new());
         }
-        Ok(text) => {
-            if text_edit::replace_target(app, &job.target, &text) {
-                let (title, detail) = match &job.task {
-                    Task::Translate(target) => ("translate.done", target.clone()),
-                    Task::Correct => ("translate.corrected", String::new()),
-                };
-                app.toasts.push(Tone::Success, lang.t(title), detail);
-            } else {
-                ctx.copy_text(text);
-                app.toasts.push(Tone::Info, lang.t("translate.copied"), lang.t("translate.copied_text"));
-            }
-        }
+        // Résultat affiché dans la bulle : rien ne change dans le document à ce stade.
+        Ok(text) => app.translate.bubble = Some(Bubble { source: job.source, task: job.task, text }),
         Err(Error::Cancelled) => {}
         Err(e) => {
             // Fichier du modèle refusé : il ne resservira pas tel quel.
@@ -278,10 +320,137 @@ fn poll_job(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+// ── Bulle de résultat ───────────────────────────────────────────────────────
+
+/// Place à l'écran du texte d'où vient le travail, sur la page `page` dessinée en `geom`.
+fn anchor(app: &App, source: &Source, page: usize, geom: PageGeom) -> Option<egui::Rect> {
+    if source.page() != page {
+        return None;
+    }
+    match source {
+        Source::Box(t) => app.doc.as_ref()?.project.pages.get(t.page)?.overlays.get(t.idx).map(|o| geom.rect(o.bounds())),
+        Source::Selection { rect, .. } => Some(super::text_select::screen_rect(geom, *rect)),
+    }
+}
+
+/// Bouton de la bulle.
+enum BubbleAction {
+    Replace,
+    Copy,
+    Close,
+}
+
+/// Bulle sous le texte visé : avancement pendant le travail, puis résultat avec
+/// « Remplacer » (zone de texte), « Copier » et la croix. Calque d'affichage seulement :
+/// la page dessous n'est pas touchée. Appelée pour chaque page dessinée.
+pub fn bubble(app: &mut App, ui: &egui::Ui, page: usize, geom: PageGeom) {
+    let working = app.translate.job.as_ref().map(|j| (j.source.clone(), j.task.clone(), Some(j.progress)));
+    let ready = app.translate.bubble.as_ref().map(|b| (b.source.clone(), b.task.clone(), None));
+    let Some((source, task, progress)) = working.or(ready) else { return };
+    let Some(r) = anchor(app, &source, page, geom) else { return };
+    let ctx = ui.ctx().clone();
+    let lang = app.lang.clone();
+    // Sous le texte ; une zone en saisie a sa barre de style au-dessus (ou dessous, faute
+    // de place en haut) : la bulle passe alors sous la barre.
+    let bar_below = matches!(source, Source::Box(_)) && text_edit::is_editing(app, page, match &source {
+        Source::Box(t) => t.idx,
+        _ => usize::MAX,
+    }) && r.top() - ctx.screen_rect().top() <= 160.0;
+    let pos = r.left_bottom() + Vec2::new(0.0, if bar_below { 64.0 } else { 8.0 });
+    let title = match &task {
+        Task::Translate(l) => lang.tf("translate.bubble_translation", &[("lang", l.as_str())]),
+        Task::Correct => lang.t("translate.bubble_correction"),
+    };
+    let text = app.translate.bubble.as_ref().map(|b| b.text.clone()).unwrap_or_default();
+    let mut action = None;
+    let mut stop = false;
+    egui::Area::new(egui::Id::new("translate_bubble"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::LEFT_TOP)
+        .fixed_pos(pos)
+        .constrain_to(ui.clip_rect())
+        .show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(ui_kit::theme::margin(tk::SPACE_3)).show(ui, |ui| {
+                ui.set_max_width(r.width().clamp(260.0, 420.0));
+                ui.horizontal(|ui| {
+                    ui.label(ui_kit::icons::rich(if task == Task::Correct { ph::TEXT_AA } else { ph::TRANSLATE }, 14.0).color(tk::ACCENT_TEAL));
+                    ui.label(Text::BodyStrong.rich(&title).color(tk::TEXT_PRIMARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if progress.is_none() && super::toggle_icon(ui, false, ph::X, &lang.t("translate.close")).clicked() {
+                            action = Some(BubbleAction::Close);
+                        }
+                    });
+                });
+                match progress {
+                    Some((done, total)) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            let key = if task == Task::Correct { "translate.correcting" } else { "translate.working" };
+                            ui.label(Text::Body.rich(lang.t(key)).color(tk::TEXT_SECONDARY));
+                            if total > 1 {
+                                ui.label(Text::Label.rich(format!("{done}/{total}")).color(tk::TEXT_SECONDARY));
+                            }
+                            if super::toggle_icon(ui, false, ph::STOP, &lang.t("translate.stop")).clicked() {
+                                stop = true;
+                            }
+                        });
+                    }
+                    None => {
+                        // Sélectionnable : on peut n'en copier qu'une partie.
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            ui.add(egui::Label::new(Text::Body.rich(&text).color(tk::TEXT_PRIMARY)).selectable(true).wrap());
+                        });
+                        ui.add_space(tk::SPACE_2);
+                        ui.horizontal(|ui| {
+                            if matches!(source, Source::Box(_)) && ui_kit::button_icon(ui, ph::CHECK, &lang.t("translate.replace"), ButtonKind::Primary).on_hover_text(lang.t("translate.replace_tooltip")).clicked() {
+                                action = Some(BubbleAction::Replace);
+                            }
+                            if ui_kit::button_icon(ui, ph::COPY, &lang.t("translate.copy"), ButtonKind::Secondary).clicked() {
+                                action = Some(BubbleAction::Copy);
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    if stop {
+        if let Some(j) = &app.translate.job {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+    let Some(action) = action else { return };
+    let Some(b) = app.translate.bubble.take() else { return };
+    match action {
+        BubbleAction::Close => {}
+        BubbleAction::Copy => {
+            ctx.copy_text(b.text);
+            app.toasts.push(Tone::Info, lang.t("select.copied"), String::new());
+        }
+        BubbleAction::Replace => {
+            let Source::Box(target) = &b.source else { return };
+            if text_edit::replace_target(app, target, &b.text) {
+                let (title, detail) = match &b.task {
+                    Task::Translate(l) => ("translate.done", l.clone()),
+                    Task::Correct => ("translate.corrected", String::new()),
+                };
+                app.toasts.push(Tone::Success, lang.t(title), detail);
+            } else {
+                ctx.copy_text(b.text);
+                app.toasts.push(Tone::Info, lang.t("translate.copied"), lang.t("translate.copied_text"));
+            }
+        }
+    }
+}
+
+/// Échap : la bulle se ferme (le travail en cours continue, son résultat reviendra).
+pub fn close_bubble(app: &mut App) -> bool {
+    app.translate.bubble.take().is_some()
+}
+
 // ── Choix et téléchargement du modèle ───────────────────────────────────────
 
 /// Ouvre la fenêtre de choix, modèle conseillé pour cette machine coché.
-pub fn open_dialog(app: &mut App, then: Option<Task>) {
+pub fn open_dialog(app: &mut App, then: Option<(Task, Source)>) {
     let resources = system::probe(&models_dir(app));
     let preferred = catalog::by_id(&app.settings.translate.model).filter(|m| system::fit(m, &resources) != Fit::NoSpace);
     let pick = preferred.or_else(|| system::recommended(&resources)).unwrap_or(&MODELS[0]);
@@ -328,8 +497,8 @@ fn poll_download(app: &mut App, ctx: &egui::Context) {
             app.save_settings();
             app.toasts.push(Tone::Success, lang.t("translate.installed"), model.name.to_string());
             let then = app.translate.dialog.take().and_then(|d| d.then);
-            if let Some(task) = then {
-                start(app, ctx, task);
+            if let Some((task, source)) = then {
+                start(app, ctx, task, source);
             }
         }
         Err(Error::Cancelled) => {}
@@ -440,8 +609,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
             app.settings.translate.model = m.id.to_string();
             app.save_settings();
             let then = app.translate.dialog.take().and_then(|d| d.then);
-            if let Some(task) = then {
-                start(app, ctx, task);
+            if let Some((task, source)) = then {
+                start(app, ctx, task, source);
             }
         } else {
             start_download(app, ctx, m);
