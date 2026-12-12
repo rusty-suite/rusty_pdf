@@ -134,8 +134,8 @@ impl Engine {
     }
 }
 
-/// Essais avec le vrai modèle (téléchargé une fois, ~491 Mo) : lancés à la main avec
-/// `RUSTY_PDF_MODELS_DIR=<dossier> cargo test --release -- --ignored real_model`.
+/// Essais avec le vrai modèle (téléchargé une fois) : lancés à la main avec
+/// `RUSTY_PDF_MODELS_DIR=<dossier> [RUSTY_PDF_MODEL=<id>] cargo test --release -- --ignored real_model`.
 #[cfg(test)]
 mod real_model {
     use super::*;
@@ -144,7 +144,8 @@ mod real_model {
 
     fn engine() -> Engine {
         let dir = PathBuf::from(std::env::var("RUSTY_PDF_MODELS_DIR").expect("RUSTY_PDF_MODELS_DIR"));
-        let m = &MODELS[0];
+        // Modèle essayé : `RUSTY_PDF_MODEL=<id>` (le plus léger par défaut).
+        let m = std::env::var("RUSTY_PDF_MODEL").ok().and_then(|id| crate::translate::catalog::by_id(&id)).unwrap_or(&MODELS[0]);
         if !download::installed(m, &dir) {
             download::download(m, &dir, &Progress::default()).expect("téléchargement vérifié");
         }
