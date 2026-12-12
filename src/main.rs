@@ -25,6 +25,7 @@ mod reflow;
 mod richtext;
 mod split;
 mod stamp;
+mod translate;
 mod ui;
 
 use rusty_core::{instance, journal, settings, update};
