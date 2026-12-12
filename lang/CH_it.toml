@@ -459,6 +459,12 @@ undo = "Annulla"
 redo = "Ripeti"
 
 [translate]
+bubble_translation = "Traduzione · {lang}"
+bubble_correction = "Correzione"
+close = "Chiudi (Esc): il documento non viene modificato"
+replace = "Sostituisci"
+replace_tooltip = "Sostituisci il testo della casella con questo risultato (annullabile)"
+copy = "Copia"
 correct_tooltip = "Correggi ortografia e grammatica del testo selezionato (o dell'intera casella di testo) con il modello linguistico integrato"
 correcting = "Correzione…"
 corrected = "Testo corretto"
@@ -508,3 +514,7 @@ remove = "Rimuovi questo modello"
 choose = "Scegli o scarica un modello…"
 gb = "{n} GB"
 mb = "{n} MB"
+
+[select]
+copy = "Copia il testo selezionato (Ctrl+C)"
+copied = "Testo copiato"

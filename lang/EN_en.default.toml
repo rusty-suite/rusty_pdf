@@ -459,6 +459,12 @@ undo = "Undo"
 redo = "Redo"
 
 [translate]
+bubble_translation = "Translation · {lang}"
+bubble_correction = "Correction"
+close = "Close (Esc): the document is not changed"
+replace = "Replace"
+replace_tooltip = "Replace the text in the text box with this result (can be undone)"
+copy = "Copy"
 correct_tooltip = "Correct spelling and grammar of the selected text (or the whole text box) with the built-in language model"
 correcting = "Correcting…"
 corrected = "Text corrected"
@@ -508,3 +514,7 @@ remove = "Remove this model"
 choose = "Choose or download a model…"
 gb = "{n} GB"
 mb = "{n} MB"
+
+[select]
+copy = "Copy the selected text (Ctrl+C)"
+copied = "Text copied"

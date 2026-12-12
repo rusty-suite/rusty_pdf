@@ -25,6 +25,7 @@ mod reflow;
 mod richtext;
 mod split;
 mod stamp;
+mod textsel;
 mod translate;
 mod ui;
 

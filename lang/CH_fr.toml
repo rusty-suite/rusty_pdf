@@ -459,6 +459,12 @@ undo = "Annuler"
 redo = "Rétablir"
 
 [translate]
+bubble_translation = "Traduction · {lang}"
+bubble_correction = "Correction"
+close = "Fermer (Échap) : le document n'est pas modifié"
+replace = "Remplacer"
+replace_tooltip = "Remplacer le texte de la zone par ce résultat (annulable)"
+copy = "Copier"
 correct_tooltip = "Corriger l'orthographe et la grammaire du texte sélectionné (ou de toute la zone de texte) avec le modèle de langue intégré"
 correcting = "Correction…"
 corrected = "Texte corrigé"
@@ -508,3 +514,7 @@ remove = "Retirer ce modèle"
 choose = "Choisir ou télécharger un modèle…"
 gb = "{n} Go"
 mb = "{n} Mo"
+
+[select]
+copy = "Copier le texte sélectionné (Ctrl+C)"
+copied = "Texte copié"

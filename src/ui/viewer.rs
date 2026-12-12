@@ -4,6 +4,7 @@
 
 use super::page_view::{self, PageGeom};
 use super::text_edit;
+use super::text_select;
 use super::{icons, toggle_icon, workspace};
 use crate::app::App;
 use crate::engine::{Reply, SearchHit};
@@ -173,6 +174,8 @@ pub struct ViewerState {
     pub eraser_width: f32,
     /// Miniature en cours de glisser (réorganisation des pages).
     thumb_drag: Option<usize>,
+    /// Texte d'origine sélectionné (copie, traduction ; le document n'est pas modifié).
+    pub text: text_select::TextSelState,
 }
 
 impl Default for ViewerState {
@@ -204,6 +207,7 @@ impl Default for ViewerState {
             whiteout: WhiteoutMode::default(),
             eraser_width: ERASER_WIDTH,
             thumb_drag: None,
+            text: Default::default(),
         }
     }
 }
@@ -220,6 +224,7 @@ impl ViewerState {
         self.scroll_to = Some(0);
         self.props_session = None;
         self.thumb_drag = None;
+        self.text.reset();
     }
 
     pub fn select(&mut self, sel: Option<(usize, usize)>) {
@@ -246,6 +251,7 @@ pub fn natural_size(image: &ImageData, room: (f32, f32)) -> (f32, f32) {
 /// Image chargée, résultats de recherche arrivés.
 pub fn poll(app: &mut App) {
     super::content_edit::poll(app);
+    text_select::poll(app);
     // Lot d'images lu : posé sur sa page.
     if let Some(loaded) = app.viewer.batch.as_ref().and_then(|b| b.rx.try_recv().ok()) {
         let batch = app.viewer.batch.take().unwrap();
@@ -535,6 +541,7 @@ pub fn set_tool(app: &mut App, tool: Tool) {
     app.viewer.drag = None;
     if tool != Tool::Select {
         app.viewer.select(None);
+        text_select::clear(app);
     }
     // Outil image : l'image est choisie tout de suite, puis posée d'un clic.
     if tool == Tool::Image && app.viewer.pending_image.is_none() {
@@ -811,7 +818,9 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
             page_view::paint_page(ui, ui.painter(), geom, &page, &app.sources, &mut app.thumbs, &app.engine);
             paint_hits(app, ui, i, geom);
             interact(app, ui, i, geom);
+            text_select::paint(app, ui, i, geom);
             paint_selection(app, ui, i, geom);
+            super::translate::bubble(app, ui, i, geom);
             app.viewer.visible_pages.push((i, geom));
             if app.viewer.editing.as_ref().map(|e| e.page == i).unwrap_or(false) {
                 let ctx = ui.ctx().clone();
@@ -987,6 +996,15 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     let (pw, ph) = (geom.rect.width() / geom.scale, geom.rect.height() / geom.scale);
     let p = (p.0.clamp(0.0, pw), p.1.clamp(0.0, ph));
 
+    // Sélection : curseur « I » au-dessus du texte d'origine (hors éléments ajoutés), où
+    // un glisser sélectionne le texte au lieu de rien faire.
+    if tool == Tool::Select && resp.hovered() && app.viewer.drag.is_none() {
+        let on_overlay = hit_test(&app.doc.as_ref().unwrap().project.pages[i], p, 3.0 / geom.scale).is_some();
+        if !on_overlay && text_select::over_text(app, i, geom, pos) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+    }
+
     // Outil « Modifier le contenu » : il reste actif jusqu'à un nouveau clic sur son bouton.
     // Un élément déjà modifié ou ajouté (ou une poignée de l'élément choisi) se manipule
     // comme avec la sélection : clic pour réécrire un texte, glisser pour déplacer.
@@ -1060,12 +1078,21 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                     app.viewer.drag = Some(Drag::Move { page: i, last: p });
                 } else {
                     app.viewer.select(None);
+                    // Sur du texte d'origine : début d'une sélection de texte (le glisser
+                    // part du point pressé, pas de celui où il a été reconnu).
+                    let origin = ui.input(|inp| inp.pointer.press_origin()).unwrap_or(pos);
+                    if !text_select::begin(app, i, geom, origin) {
+                        text_select::clear(app);
+                    }
                 }
             }
             Tool::Ink => app.viewer.drag = Some(Drag::Ink { page: i, points: vec![p] }),
             _ if brush => app.viewer.drag = Some(Drag::Ink { page: i, points: vec![p] }),
             _ => app.viewer.drag = Some(Drag::Create { page: i, start: p, now: p }),
         }
+    }
+    if resp.dragged() && tool == Tool::Select {
+        text_select::drag(app, i, geom, pos);
     }
     if resp.dragged() {
         match app.viewer.drag.as_mut() {
@@ -1110,6 +1137,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         }
     }
     if resp.drag_stopped() {
+        text_select::finish(app);
         if let Some(drag) = app.viewer.drag.take() {
             finish_drag(app, i, drag, (pw, ph));
         }
@@ -1121,6 +1149,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 let already = hit.is_some() && hit.map(|oi| (i, oi)) == app.viewer.selected;
                 let is_text = hit.map(|oi| matches!(doc.project.pages[i].overlays[oi], Overlay::Text { .. })).unwrap_or(false);
                 app.viewer.select(hit.map(|oi| (i, oi)));
+                // Texte d'origine : un double-clic choisit le mot, un clic retire la sélection.
+                if hit.is_some() || !resp.double_clicked() || !text_select::select_word(app, i, geom, pos) {
+                    text_select::clear(app);
+                }
                 // Double-clic, ou clic sur une zone de texte déjà sélectionnée : saisie.
                 if is_text && (resp.double_clicked() || already) {
                     let oi = hit.unwrap();
@@ -1270,7 +1302,16 @@ fn keyboard(app: &mut App, ctx: &egui::Context) {
             i.modifiers.shift,
         )
     });
+    // Ctrl+C : texte d'origine sélectionné.
+    if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+        text_select::copy(app, ctx);
+    }
     if esc {
+        // Échap ferme d'abord la bulle de traduction, puis retire les sélections.
+        if super::translate::close_bubble(app) {
+            return;
+        }
+        text_select::clear(app);
         app.viewer.select(None);
         app.viewer.tool = Tool::Select;
         app.viewer.pending_image = None;

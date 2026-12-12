@@ -8,6 +8,17 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Sélection du texte de la page sans passer en modification** : avec l'outil Sélection, glisser sur le texte d'origine du PDF le surligne (curseur « I » au-dessus du texte, double-clic pour un mot). Une petite barre au-dessus de la sélection propose Copier (aussi Ctrl+C), Corriger et Traduire. Fonctionne sur les pages sans rotation ni changement de format, comme la recherche.
+- **Bulle de traduction et de correction** : le résultat s'affiche dans une bulle posée par-dessus la page, comme un calque, avec l'avancement pendant le calcul. Le document n'est pas modifié : on copie le résultat ou on ferme la bulle (croix ou Échap).
+
+### Modifié
+- En modification d'une zone de texte, la traduction et la correction ne remplacent plus le texte directement : la bulle montre d'abord le résultat, « Remplacer » l'applique (une étape d'annulation) et la croix l'écarte.
+
+### Corrigé
+- Mode modification : sur certains PDF (titre écrit lettre par lettre, par exemple « TEST A colleague leaving – 10.12.2026 »), une ligne était coupée en morceaux. Le texte modifié se superposait alors à l'original encore visible, et le texte lu était incomplet (« TE T A co ea e ea »). Les lettres d'une même ligne sont maintenant regroupées d'après leur position verticale.
+- Traduction et correction : un titre court ou un fragment illisible ne fait plus écrire au modèle une réponse du type « Je ne comprends pas ce que vous demandez » dans le document. Le texte est transmis comme une donnée, et une réponse qui ne ressemble pas à un résultat laisse la ligne inchangée.
+
 ## [0.15.0] - 2026-12-12
 
 ### Ajouté
