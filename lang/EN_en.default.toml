@@ -459,6 +459,11 @@ undo = "Undo"
 redo = "Redo"
 
 [translate]
+correct_tooltip = "Correct spelling and grammar of the selected text (or the whole text box) with the built-in language model"
+correcting = "Correcting…"
+corrected = "Text corrected"
+no_mistake = "No mistake found"
+correct_failed = "Correction failed"
 tooltip = "Translate the selected text (or the whole text box) with the built-in language model"
 need_selection = "Select some text in a text box (or choose a text box) to translate it"
 to = "Translate into"

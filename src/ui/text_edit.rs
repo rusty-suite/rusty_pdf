@@ -302,7 +302,7 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
     let (mut toggles, mut color_changed) = (vec![], false);
     let (mut new_align, mut new_list) = (None, None);
     let mut menu = super::translate::Menu::load(app);
-    let mut translate_to = None;
+    let mut text_task = None;
     ui.horizontal_wrapped(|ui| {
         changed_family = family_select(ui, "rich_family", &lang, &mut s.font.family);
         size_changed = ui.add(egui::DragValue::new(&mut s.size).range(4.0..=144.0).speed(0.2).suffix(" pt")).changed();
@@ -333,12 +333,12 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
             new_list = Some(ListKind::Numbered);
         }
         ui.separator();
-        translate_to = super::translate::menu(ui, &lang, &mut menu);
+        text_task = super::translate::menu(ui, &lang, &mut menu);
     });
     menu.store(app);
-    if let Some(target) = translate_to {
+    if let Some(task) = text_task {
         let ctx = ui.ctx().clone();
-        super::translate::start(app, &ctx, target);
+        super::translate::start(app, &ctx, task);
     }
     // Chaque réglage ne change que sa propre propriété : un mot gras reste gras quand on
     // change la couleur de toute la sélection.

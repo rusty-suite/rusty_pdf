@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Correction de l'orthographe et de la grammaire** : bouton « Corriger » (Aa) à côté de « Traduire » dans la barre de texte. Il corrige la sélection (ou toute la zone de texte choisie) avec le même modèle intégré, sans changer de langue. Le traitement se fait paragraphe par paragraphe, avec l'avancement affiché et un bouton Arrêter. Le texte corrigé remplace l'original en une étape d'annulation, et « Aucune faute trouvée » s'affiche si rien ne change. C'est une aide à la relecture : le modèle 1.5B corrige bien les fautes courantes mais peut en laisser passer ou reformuler légèrement.
+
 ## [0.14.0] - 2026-12-12
 
 ### Ajouté

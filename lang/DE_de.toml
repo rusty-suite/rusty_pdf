@@ -459,6 +459,11 @@ undo = "Rückgängig"
 redo = "Wiederholen"
 
 [translate]
+correct_tooltip = "Rechtschreibung und Grammatik des markierten Textes (oder des ganzen Textfelds) mit dem integrierten Sprachmodell korrigieren"
+correcting = "Wird korrigiert…"
+corrected = "Text korrigiert"
+no_mistake = "Keine Fehler gefunden"
+correct_failed = "Korrektur fehlgeschlagen"
 tooltip = "Den markierten Text (oder das ganze Textfeld) mit dem integrierten Sprachmodell übersetzen"
 need_selection = "Markieren Sie Text in einem Textfeld (oder wählen Sie ein Textfeld), um ihn zu übersetzen"
 to = "Übersetzen in"

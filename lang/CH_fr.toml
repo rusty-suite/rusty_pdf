@@ -459,6 +459,11 @@ undo = "Annuler"
 redo = "Rétablir"
 
 [translate]
+correct_tooltip = "Corriger l'orthographe et la grammaire du texte sélectionné (ou de toute la zone de texte) avec le modèle de langue intégré"
+correcting = "Correction…"
+corrected = "Texte corrigé"
+no_mistake = "Aucune faute trouvée"
+correct_failed = "Échec de la correction"
 tooltip = "Traduire le texte sélectionné (ou toute la zone de texte) avec le modèle de langue intégré"
 need_selection = "Sélectionnez du texte dans une zone de texte (ou choisissez une zone) pour le traduire"
 to = "Traduire en"
