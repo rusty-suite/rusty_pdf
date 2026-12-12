@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Traduction locale du texte sélectionné** : bouton « Traduire » dans la barre de texte. Il traduit la sélection (ou toute la zone de texte choisie) dans la langue voulue : liste de 20 langues ou n'importe quelle autre saisie à la main, dernière langue en tête. Le texte traduit remplace l'original en une étape d'annulation. Si la zone a changé pendant la traduction, rien n'est écrasé et la traduction est copiée dans le presse-papiers.
+- La traduction passe par un petit modèle de langue qui tourne sur l'ordinateur via Ollama (à installer à part ; modèle par défaut `qwen2.5:1.5b`). Rien n'est envoyé sur Internet tant que l'adresse reste locale ; une adresse distante est signalée.
+- Paramètres › Traduction : adresse du serveur, modèle, bouton « Vérifier » (serveur joignable, modèles installés à choisir dans une liste). Messages clairs si Ollama ne répond pas ou si le modèle n'est pas installé.
+
 ## [0.13.0] - 2026-12-10
 
 ### Ajouté

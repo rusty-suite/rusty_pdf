@@ -143,6 +143,68 @@ fn type_text(app: &mut App, s: &str) {
     });
 }
 
+/// Texte visé par une commande sur le texte (traduction…) : la sélection en cours de
+/// saisie, sinon toute la zone choisie. Le texte lu sert à vérifier, au moment de le
+/// remplacer, que rien n'a changé entre-temps.
+#[derive(Clone, Debug)]
+pub struct TextTarget {
+    pub page: usize,
+    pub idx: usize,
+    pub a: Pos,
+    pub b: Pos,
+    pub text: String,
+}
+
+/// Cible de la zone choisie (`None` : pas de zone de texte, ou sélection / zone vide).
+pub fn text_target(app: &App) -> Option<TextTarget> {
+    let (page, idx) = app.viewer.selected?;
+    let Overlay::Text { text, .. } = app.doc.as_ref()?.project.pages.get(page)?.overlays.get(idx)? else {
+        return None;
+    };
+    let (a, b) = match app.viewer.editing.as_ref().filter(|e| e.page == page && e.idx == idx) {
+        Some(e) if e.has_selection() => e.range(),
+        // En saisie sans sélection : rien à viser (le bouton reste grisé).
+        Some(_) => return None,
+        None => (Pos::default(), text.end()),
+    };
+    let slice = text.slice(a, b);
+    (!slice.trim().is_empty()).then_some(TextTarget { page, idx, a, b, text: slice })
+}
+
+/// Remplace le texte visé par `s` (style du début de la cible, une étape d'annulation).
+/// Renvoie `false` si la zone a changé depuis : rien n'est modifié.
+pub fn replace_target(app: &mut App, t: &TextTarget, s: &str) -> bool {
+    let still = app
+        .doc
+        .as_ref()
+        .and_then(|d| d.project.pages.get(t.page))
+        .and_then(|p| p.overlays.get(t.idx))
+        .is_some_and(|o| matches!(o, Overlay::Text { text, .. } if text.clamp(t.a) == t.a && text.clamp(t.b) == t.b && text.slice(t.a, t.b) == t.text));
+    if !still {
+        return false;
+    }
+    let editing = is_editing(app, t.page, t.idx);
+    let put = |text: &mut RichText| {
+        let style = text.style_at(text.right(t.a));
+        let at = text.delete(t.a, t.b);
+        (at, text.insert(at, s, style))
+    };
+    if editing {
+        // Dans l'éditeur : son historique (Ctrl+Z) ; le texte traduit reste sélectionné.
+        modify(app, Op::Other, |text, e| {
+            let (a, b) = put(text);
+            e.anchor = a;
+            e.cursor = b;
+        });
+    } else {
+        app.viewer.select(Some((t.page, t.idx)));
+        whole_text(app, |text| {
+            put(text);
+        });
+    }
+    true
+}
+
 /// Style du texte sélectionné, ou de celui qui sera tapé.
 pub fn current_style(app: &App) -> Option<RunStyle> {
     let (pg, oi) = app.viewer.selected?;
@@ -239,6 +301,8 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
     let mut size_changed = false;
     let (mut toggles, mut color_changed) = (vec![], false);
     let (mut new_align, mut new_list) = (None, None);
+    let mut menu = super::translate::Menu::load(app);
+    let mut translate_to = None;
     ui.horizontal_wrapped(|ui| {
         changed_family = family_select(ui, "rich_family", &lang, &mut s.font.family);
         size_changed = ui.add(egui::DragValue::new(&mut s.size).range(4.0..=144.0).speed(0.2).suffix(" pt")).changed();
@@ -268,7 +332,14 @@ pub fn style_bar(app: &mut App, ui: &mut egui::Ui) {
         if toggle_icon(ui, list == ListKind::Numbered, icons::LIST_NUMBERS, &lang.t("props.list_numbers")).clicked() {
             new_list = Some(ListKind::Numbered);
         }
+        ui.separator();
+        translate_to = super::translate::menu(ui, &lang, &mut menu);
     });
+    menu.store(app);
+    if let Some(target) = translate_to {
+        let ctx = ui.ctx().clone();
+        super::translate::start(app, &ctx, target);
+    }
     // Chaque réglage ne change que sa propre propriété : un mot gras reste gras quand on
     // change la couleur de toute la sélection.
     if changed_family {

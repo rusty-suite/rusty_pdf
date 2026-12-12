@@ -71,6 +71,9 @@ pub struct Settings {
     /// Compression donnée aux images ajoutées (None = originale).
     #[serde(default)]
     pub image_compression: Option<crate::model::Compression>,
+    /// Traduction par un modèle de langue local (adresse, modèle, dernière langue).
+    #[serde(default)]
+    pub translate: crate::translate::TranslateSettings,
 }
 
 /// Délai avant de reposer la question du lecteur par défaut après « Plus tard » (30 jours).
@@ -109,6 +112,7 @@ impl Default for Settings {
             ask_default: true,
             default_asked_at: 0,
             image_compression: None,
+            translate: Default::default(),
         }
     }
 }
@@ -325,6 +329,8 @@ pub struct App {
     pub stamp: ui::stamp::Stamp,
     pub print: ui::print::PrintState,
     pub split: ui::split::SplitDialog,
+    /// Traduction locale du texte sélectionné (voir `translate`).
+    pub translate: ui::translate::TranslateState,
     /// Enregistrements en attente (parties d'une séparation), traités un par un.
     save_queue: Vec<(Project, PathBuf)>,
     /// Bilan de la file : (enregistrés, échecs, total, dossier).
@@ -404,6 +410,7 @@ impl App {
             stamp: Default::default(),
             print: Default::default(),
             split: Default::default(),
+            translate: Default::default(),
             save_queue: vec![],
             queue_report: (0, 0, 0, None),
             opening: vec![],
@@ -979,6 +986,7 @@ impl App {
         ui::stamp::poll(self, now);
         ui::print::poll(self, now);
         ui::viewer::poll(self);
+        ui::translate::poll(self, ctx);
         // Logo : tourne pendant une ouverture ou un enregistrement.
         let busy = !self.opening.is_empty() || !self.reflowing.is_empty() || self.saving.is_some();
         if busy && !self.working {

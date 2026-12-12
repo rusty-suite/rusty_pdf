@@ -37,6 +37,10 @@ sha2 = "0.10"
 pulldown-cmark = { version = "0.13", default-features = false }
 ttf-parser = "0.25"
 
+# Traduction par un modèle de langue local (serveur Ollama sur la machine, voir translate.rs)
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"
+
 # Annotation récursive : parcours des dossiers, date du jour
 walkdir = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

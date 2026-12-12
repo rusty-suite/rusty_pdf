@@ -23,6 +23,11 @@ Fait partie de la **Rusty Suite**.
   (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
   style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,
   alignement, listes ; un style par mot.
+- **Traduction locale** : le texte sélectionné (ou toute une zone de texte) est traduit
+  dans la langue choisie par un petit modèle de langue qui tourne sur l'ordinateur, via
+  [Ollama](https://ollama.com) (à installer à part, puis `ollama pull qwen2.5:1.5b`).
+  Adresse et modèle dans les paramètres ; rien n'est envoyé sur Internet tant que
+  l'adresse reste locale.
 - **Polices importées** : TrueType (.ttf, .otf à contours TrueType), intégrées aux PDF.
 - **Séparation** : toutes les N pages, une page par fichier, par plages ou avant les pages
   sélectionnées.
