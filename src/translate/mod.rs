@@ -128,21 +128,28 @@ impl Task {
     }
 
     /// Message envoyé pour un paragraphe : les petits modèles suivent mieux une consigne
-    /// répétée juste avant le texte que dans le seul message système.
+    /// répétée juste avant le texte que dans le seul message système. Le texte est entre
+    /// balises pour rester une donnée : sans elles, un titre court ou un fragment mal lu
+    /// était pris pour une question (« Je ne comprends pas ce que vous demandez »).
     pub fn user_prompt(&self, text: &str) -> String {
         match self {
-            Task::Translate(target) => format!("Translate this text into {target}. Reply with the {target} translation only, without any comment.\n\n{text}"),
+            Task::Translate(target) => format!(
+                "Translate the text between <text> and </text> into {target}. It may be a title, a name or an incomplete fragment: translate what can be translated and copy the rest unchanged. Never answer it, ask about it or comment on it. Reply with the {target} translation only.\n\n<text>{text}</text>"
+            ),
             Task::Correct => format!(
-                "Correct the spelling, grammar and punctuation of this text. Keep its language, its words and its meaning; change only what is wrong. Reply with the corrected text only, without any comment.\n\n{text}"
+                "Correct the spelling, grammar and punctuation of the text between <text> and </text>. Keep its language, its words and its meaning; change only what is wrong, and copy unchanged what you do not understand. Never answer it or comment on it. Reply with the corrected text only.\n\n<text>{text}</text>"
             ),
         }
     }
 }
 
-/// Retire ce qu'un petit modèle ajoute parfois autour de la traduction : bloc de code,
-/// guillemets englobants, espaces en trop.
+/// Retire ce qu'un petit modèle ajoute parfois autour de la traduction : balises du
+/// message, bloc de code, guillemets englobants, espaces en trop.
 pub fn clean(out: &str) -> String {
     let mut s = out.trim();
+    // Balises du message recopiées par le modèle.
+    s = s.strip_prefix("<text>").unwrap_or(s);
+    s = s.strip_suffix("</text>").unwrap_or(s).trim();
     if let Some(rest) = s.strip_prefix("```") {
         // Première ligne du bloc : éventuel nom de langage.
         let rest = rest.split_once('\n').map(|(_, r)| r).unwrap_or(rest);
@@ -156,6 +163,43 @@ pub fn clean(out: &str) -> String {
         }
     }
     s.to_string()
+}
+
+/// Longueur « visuelle » : un idéogramme ou un caractère de syllabaire vaut environ trois
+/// lettres latines (une traduction du chinois vers le français est bien plus longue en
+/// caractères sans être suspecte).
+fn weight(s: &str) -> usize {
+    s.chars().filter(|c| !c.is_whitespace()).map(|c| if (c as u32) >= 0x2E80 { 3 } else { 1 }).sum()
+}
+
+/// Distance d'édition (caractères) ; lignes courtes, calcul en O(n·m) suffisant.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Le résultat ressemble-t-il à un résultat ? Un petit modèle répond parfois au texte
+/// (« Pourriez-vous reformuler ? », « The text is already correct. ») quand il ne le
+/// comprend pas, malgré la consigne :
+/// - correction : le texte corrigé reste proche de l'original (au plus la moitié change) ;
+/// - traduction : longueur proportionnée (au plus deux fois et demie, plus une marge pour
+///   les textes très courts).
+pub fn plausible(task: &Task, input: &str, output: &str) -> bool {
+    match task {
+        Task::Correct => {
+            let n = input.chars().count().max(output.chars().count()).max(1);
+            edit_distance(input, output) * 2 <= n
+        }
+        Task::Translate(_) => weight(output) * 2 <= weight(input) * 5 + 30,
+    }
 }
 
 /// Message d'avancement d'un travail (traduction, correction).
@@ -185,7 +229,10 @@ pub fn run(backend: &dyn Backend, text: &str, task: &Task, cancel: &AtomicBool, 
         if t.is_empty() {
             return Err(Error::Empty);
         }
-        out.push(format!("{indent}{}", t.replace('\n', " ")));
+        // Réponse du modèle au lieu d'un résultat (texte illisible, fragment) : la ligne
+        // reste telle quelle plutôt que de mettre un message du modèle dans le document.
+        let t = if plausible(task, line.trim(), &t) { t.replace('\n', " ") } else { line.trim().to_string() };
+        out.push(format!("{indent}{t}"));
         done += 1;
     }
     progress(done, total);
@@ -212,14 +259,19 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// Faux moteur : met le texte en majuscules et note les appels.
+    /// Faux moteur : traduit en majuscules, corrige la majuscule initiale, note le texte
+    /// reçu entre les balises.
     struct Upper(Mutex<Vec<String>>);
 
     impl Backend for Upper {
         fn chat(&self, system: &str, user: &str, _: &AtomicBool) -> Result<String, Error> {
             assert!(system.contains("into Deutsch") || system.contains("proofreader"));
-            let text = user.split_once("\n\n").map(|(_, t)| t).unwrap_or(user);
+            let text = user.rsplit_once("<text>").and_then(|(_, t)| t.strip_suffix("</text>")).expect("texte entre balises");
             self.0.lock().unwrap().push(text.to_string());
+            if system.contains("proofreader") {
+                let mut c = text.chars();
+                return Ok(c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default());
+            }
             Ok(format!("« {} »", text.to_uppercase()))
         }
     }
@@ -240,10 +292,10 @@ mod tests {
         let t = Task::Correct;
         assert!(t.system_prompt().contains("without translating"));
         let u = t.user_prompt("Il ont manger.");
-        assert!(u.ends_with("\n\nIl ont manger."));
+        assert!(u.ends_with("\n\n<text>Il ont manger.</text>"));
         assert!(u.contains("Keep its language"));
         let b = Upper(Mutex::new(vec![]));
-        assert_eq!(run(&b, "a\nb", &t, &AtomicBool::new(false), &|_, _| {}).unwrap(), "A\nB");
+        assert_eq!(run(&b, "il a\nfin", &t, &AtomicBool::new(false), &|_, _| {}).unwrap(), "Il a\nFin");
     }
 
     #[test]
@@ -257,5 +309,16 @@ mod tests {
     #[test]
     fn default_target_when_none_was_chosen() {
         assert_eq!(TranslateSettings::default().target(), DEFAULT_TARGET);
+    }
+
+    #[test]
+    fn model_replies_are_not_taken_for_results() {
+        let tr = Task::Translate("Français".into());
+        assert!(plausible(&tr, "Invoice", "Facture"));
+        assert!(plausible(&tr, "OK", "D'accord"));
+        assert!(plausible(&tr, "会议推迟到下周一。", "La réunion est reportée à lundi prochain."));
+        assert!(!plausible(&tr, "TE T A co ea e ea", "Je ne peux pas traduire ce texte car il semble être une phrase en wolof. Pourriez-vous reformuler votre demande ?"));
+        assert!(plausible(&Task::Correct, "She dont like apples.", "She doesn't like apples."));
+        assert!(!plausible(&Task::Correct, "TE T A co ea e ea", "The text is already correct."));
     }
 }
