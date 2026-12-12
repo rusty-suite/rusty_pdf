@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.14.0] - 2026-12-12
+
 ### Ajouté
 - **Traduction intégrée du texte sélectionné** : bouton « Traduire » dans la barre de texte. Il traduit la sélection (ou toute la zone de texte choisie) dans la langue voulue : liste de 20 langues ou n'importe quelle autre saisie à la main, dernière langue en tête. La traduction se fait paragraphe par paragraphe (mise en page gardée, avancement affiché, bouton Arrêter) et remplace l'original en une étape d'annulation. Si la zone a changé pendant le calcul, rien n'est écrasé et la traduction est copiée dans le presse-papiers.
 - Moteur intégré au programme : un petit modèle de langue (Qwen2.5 0.5B, 675 Mo, rapide mais approximatif ; ou 1.5B, 1,1 Go, bien plus fidèle et presque aussi rapide sur un processeur récent ; Apache-2.0) tourne sur le processeur, sans logiciel à installer. L'exécutable reste léger : le modèle est téléchargé une seule fois, sur demande, dans le dossier de données du programme.
