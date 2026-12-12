@@ -1,6 +1,6 @@
 [package]
 name = "rusty_pdf"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty PDF : lire, modifier, organiser, fusionner, convertir et imprimer des PDF"
@@ -37,6 +37,13 @@ sha2 = "0.10"
 pulldown-cmark = { version = "0.13", default-features = false }
 ttf-parser = "0.25"
 
+# Traduction intégrée (voir src/translate) : moteur d'inférence en Rust pur (candle, sans
+# outil C++), modèle GGUF téléchargé une fois sur demande (HTTPS, SHA-256 vérifié).
+candle-core = { version = "0.11", default-features = false }
+candle-transformers = { version = "0.11", default-features = false }
+fancy-regex = "0.14"
+ureq = "2"
+
 # Annotation récursive : parcours des dossiers, date du jour
 walkdir = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -49,7 +56,13 @@ windows-sys = { version = "0.52", features = [
     "Win32_Storage_Xps",
     "Win32_UI_Controls_Dialogs",
     "Win32_System_Memory",
+    # Espace disque et mémoire (conseil du modèle de traduction)
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

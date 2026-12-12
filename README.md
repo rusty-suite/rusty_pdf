@@ -23,6 +23,12 @@ Fait partie de la **Rusty Suite**.
   (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
   style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,
   alignement, listes ; un style par mot.
+- **Traduction intégrée** : le texte sélectionné (ou toute une zone de texte) est traduit
+  dans la langue choisie par un petit modèle de langue (Qwen2.5, Apache-2.0) exécuté par le
+  programme lui-même, sur le processeur, sans logiciel à installer. Le modèle est téléchargé
+  une fois sur demande (HTTPS, version figée, SHA-256 vérifié) ; le modèle qui convient à
+  l'ordinateur (place libre, mémoire, processeur) est proposé. Les textes ne quittent jamais
+  l'ordinateur.
 - **Polices importées** : TrueType (.ttf, .otf à contours TrueType), intégrées aux PDF.
 - **Séparation** : toutes les N pages, une page par fichier, par plages ou avant les pages
   sélectionnées.
@@ -101,4 +107,5 @@ l'archive dans ce dossier (ou indiquez son dossier avec `RUSTY_PDF_PDFIUM_DIR`).
 
 - Rusty PDF : GNU GPL v3 ou ultérieure.
 - PDFium : BSD-3-Clause / Apache-2.0.
+- Modèles de traduction Qwen2.5 (téléchargés à part) : Apache-2.0.
 - Polices Liberation 2.1.5 : SIL Open Font License 1.1 (`assets/fonts/LICENSE-Liberation.txt`).

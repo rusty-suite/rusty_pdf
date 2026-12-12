@@ -28,6 +28,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let mut compression = app.settings.image_compression;
     let signature = app.signature.clone();
     let mut export_log = false;
+    let translate_view = crate::ui::translate::settings_view(app);
+    let mut translate_action = None;
     ui_kit::dialog(
         ctx,
         "settings",
@@ -91,6 +93,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     });
                 }
                 ui.separator();
+                translate_action = crate::ui::translate::settings_section(ui, &lang, &translate_view);
+                ui.separator();
                 ui.label(Text::Heading.rich(lang.t("fonts.title")).color(tk::TEXT_PRIMARY));
                 ui.label(Text::Body.rich(lang.t("fonts.help")).color(tk::TEXT_SECONDARY));
                 if imported.is_empty() {
@@ -151,6 +155,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         app.settings.autosave = autosave;
         app.settings.autosave_interval = interval;
         app.save_settings();
+    }
+    if let Some(a) = translate_action {
+        crate::ui::translate::apply(app, a);
     }
     if compression != app.settings.image_compression {
         app.settings.image_compression = compression;
