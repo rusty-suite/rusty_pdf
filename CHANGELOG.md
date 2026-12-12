@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.16.0] - 2026-12-13
+
 ### Ajouté
 - **Sélection du texte de la page sans passer en modification** : avec l'outil Sélection, glisser sur le texte d'origine du PDF le surligne (curseur « I » au-dessus du texte, double-clic pour un mot). Une petite barre au-dessus de la sélection propose Copier (aussi Ctrl+C), Corriger et Traduire. Fonctionne sur les pages sans rotation ni changement de format, comme la recherche.
 - **Bulle de traduction et de correction** : le résultat s'affiche dans une bulle posée par-dessus la page, comme un calque, avec l'avancement pendant le calcul. Le document n'est pas modifié : on copie le résultat ou on ferme la bulle (croix ou Échap).
