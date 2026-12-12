@@ -459,6 +459,11 @@ undo = "Annulla"
 redo = "Ripeti"
 
 [translate]
+correct_tooltip = "Correggi ortografia e grammatica del testo selezionato (o dell'intera casella di testo) con il modello linguistico integrato"
+correcting = "Correzione…"
+corrected = "Testo corretto"
+no_mistake = "Nessun errore trovato"
+correct_failed = "Correzione non riuscita"
 tooltip = "Traduci il testo selezionato (o l'intera casella di testo) con il modello linguistico integrato"
 need_selection = "Seleziona del testo in una casella di testo (o scegli una casella) per tradurlo"
 to = "Traduci in"
