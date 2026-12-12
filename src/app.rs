@@ -1359,6 +1359,7 @@ impl eframe::App for App {
         ui::dialogs::show(self, ctx);
         ui::print::show(self, ctx);
         ui::split::show(self, ctx);
+        ui::translate::dialog(self, ctx);
         self.kit_windows(ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
