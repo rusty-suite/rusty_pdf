@@ -108,15 +108,15 @@ impl Backend for engine::Engine {
     }
 }
 
-/// Consigne donnée au modèle : la traduction seule. Les petits modèles ajoutent volontiers
-/// des explications ; la consigne et [`clean`] les retirent.
+/// Consigne générale donnée au modèle.
 pub fn system_prompt(target: &str) -> String {
-    format!(
-        "You are a translation engine. Translate the user's text into {target}. \
-         Output only the translation, with no explanation, no quotes and no notes. \
-         Keep numbers, names and punctuation. \
-         If the text is already in {target}, output it unchanged."
-    )
+    format!("You are a professional translator. You translate faithfully into {target}, word for word in meaning, and reply with the translation only.")
+}
+
+/// Message envoyé pour un paragraphe : les petits modèles suivent mieux une consigne
+/// répétée juste avant le texte que dans le seul message système.
+pub fn user_prompt(text: &str, target: &str) -> String {
+    format!("Translate this text into {target}. Reply with the {target} translation only, without any comment.\n\n{text}")
 }
 
 /// Retire ce qu'un petit modèle ajoute parfois autour de la traduction : bloc de code,
@@ -161,7 +161,7 @@ pub fn translate_text(backend: &dyn Backend, text: &str, target: &str, cancel: &
         progress(done, total);
         // Espaces de début gardés (retraits).
         let indent = &line[..line.len() - line.trim_start().len()];
-        let t = clean(&backend.chat(&system, line.trim(), cancel)?);
+        let t = clean(&backend.chat(&system, &user_prompt(line.trim(), target), cancel)?);
         if t.is_empty() {
             return Err(Error::Empty);
         }
@@ -198,8 +198,9 @@ mod tests {
     impl Backend for Upper {
         fn chat(&self, system: &str, user: &str, _: &AtomicBool) -> Result<String, Error> {
             assert!(system.contains("into Deutsch"));
-            self.0.lock().unwrap().push(user.to_string());
-            Ok(format!("« {} »", user.to_uppercase()))
+            let text = user.split_once("\n\n").map(|(_, t)| t).unwrap_or(user);
+            self.0.lock().unwrap().push(text.to_string());
+            Ok(format!("« {} »", text.to_uppercase()))
         }
     }
 

@@ -34,14 +34,19 @@ pub struct ModelInfo {
 const GIB: u64 = 1 << 30;
 
 /// Du plus léger au plus complet.
+///
+/// Format des poids : uniquement ceux que le moteur calcule avec les instructions
+/// vectorielles du processeur (Q8_0, Q4_K, Q6_K). Le fichier Q4_K_M du modèle 0.5B est
+/// surtout en Q5_0 (sa largeur de 896 n'est pas un multiple de 256), environ 40 fois plus
+/// lent ici : sa version Q8_0 est retenue (un peu plus grande, et plus fidèle).
 pub const MODELS: &[ModelInfo] = &[
     ModelInfo {
-        id: "qwen2.5-0.5b-q4",
+        id: "qwen2.5-0.5b-q8",
         name: "Qwen2.5 0.5B",
-        file: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        size: 491_400_032,
-        sha256: "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+        file: "qwen2.5-0.5b-instruct-q8_0.gguf",
+        url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q8_0.gguf",
+        size: 675_710_816,
+        sha256: "ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e",
         ram: 2 * GIB,
         cores: 2,
         about_key: "translate.about_small",
