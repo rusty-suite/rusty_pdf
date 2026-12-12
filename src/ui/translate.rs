@@ -1,9 +1,10 @@
-//! Interface de la traduction intégrée (voir `crate::translate`) : bouton de la barre de
-//! texte, choix et téléchargement du modèle, traduction en arrière-plan, paramètres.
+//! Interface de la traduction et de la correction intégrées (voir `crate::translate`) :
+//! boutons de la barre de texte, choix et téléchargement du modèle, travail en
+//! arrière-plan, paramètres.
 //!
-//! La traduction remplace le texte visé (sélection en saisie, sinon toute la zone), en une
-//! étape d'annulation. Si la zone a changé pendant le calcul, rien n'est écrasé : la
-//! traduction part dans le presse-papiers.
+//! Le résultat remplace le texte visé (sélection en saisie, sinon toute la zone), en une
+//! étape d'annulation. Si la zone a changé pendant le calcul, rien n'est écrasé : le
+//! résultat part dans le presse-papiers.
 
 use super::text_edit::{self, TextTarget};
 use crate::app::App;
@@ -12,7 +13,7 @@ use crate::translate::catalog::{self, ModelInfo, MODELS};
 use crate::translate::download::{self, Progress};
 use crate::translate::engine::Engine;
 use crate::translate::system::{self, Fit, Resources};
-use crate::translate::{self, Error, Msg, LANGUAGES};
+use crate::translate::{self, Error, Msg, Task, LANGUAGES};
 use rusty_ui::icons::phosphor as ph;
 use rusty_ui::{self as ui_kit, tokens as tk, Text, Tone};
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ pub struct TranslateState {
 }
 
 struct Job {
+    task: Task,
     target: TextTarget,
     rx: Receiver<Msg>,
     cancel: Arc<AtomicBool>,
@@ -43,8 +45,9 @@ struct Job {
 struct Dialog {
     choice: usize,
     resources: Resources,
-    /// Langue à traduire dès la fin du téléchargement (ouverte depuis « Traduire »).
-    then_translate: Option<String>,
+    /// Travail à lancer dès la fin du téléchargement (ouverte depuis « Traduire » ou
+    /// « Corriger »).
+    then: Option<Task>,
 }
 
 struct DownloadJob {
@@ -85,6 +88,8 @@ fn size_text(lang: &Lang, bytes: u64) -> String {
 pub struct Menu {
     enabled: bool,
     progress: Option<(usize, usize)>,
+    /// Clé du texte « en cours » (traduction ou correction).
+    working: &'static str,
     current: String,
     custom: String,
     /// « Arrêter » cliqué.
@@ -96,6 +101,10 @@ impl Menu {
         Self {
             enabled: text_edit::text_target(app).is_some(),
             progress: app.translate.job.as_ref().map(|j| j.progress),
+            working: match app.translate.job.as_ref().map(|j| &j.task) {
+                Some(Task::Correct) => "translate.correcting",
+                _ => "translate.working",
+            },
             current: app.settings.translate.target().to_string(),
             custom: app.translate.custom.clone(),
             stop: false,
@@ -112,10 +121,10 @@ impl Menu {
     }
 }
 
-/// Bouton « Traduire » et son menu de langues ; renvoie la langue choisie.
-pub fn menu(ui: &mut egui::Ui, lang: &Lang, m: &mut Menu) -> Option<String> {
+/// Boutons « Corriger » et « Traduire » (menu de langues) ; renvoie le travail demandé.
+pub fn menu(ui: &mut egui::Ui, lang: &Lang, m: &mut Menu) -> Option<Task> {
     if let Some((done, total)) = m.progress {
-        ui.spinner().on_hover_text(lang.t("translate.working"));
+        ui.spinner().on_hover_text(lang.t(m.working));
         if total > 1 {
             ui.label(Text::Label.rich(format!("{done}/{total}")).color(tk::TEXT_SECONDARY));
         }
@@ -126,6 +135,10 @@ pub fn menu(ui: &mut egui::Ui, lang: &Lang, m: &mut Menu) -> Option<String> {
     }
     let mut chosen = None;
     ui.add_enabled_ui(m.enabled, |ui| {
+        let r = super::toggle_icon(ui, false, ph::TEXT_AA, &lang.t("translate.correct_tooltip"));
+        if r.on_disabled_hover_text(lang.t("translate.need_selection")).clicked() {
+            chosen = Some(Task::Correct);
+        }
         let r = ui.menu_button(ui_kit::icons::rich(ph::TRANSLATE, 16.0), |ui| {
             ui.set_max_width(260.0);
             ui.label(Text::BodyStrong.rich(lang.t("translate.to")).color(tk::TEXT_PRIMARY));
@@ -135,7 +148,7 @@ pub fn menu(ui: &mut egui::Ui, lang: &Lang, m: &mut Menu) -> Option<String> {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for l in list {
                     if ui.selectable_label(l == m.current, l).clicked() {
-                        chosen = Some(l.to_string());
+                        chosen = Some(Task::Translate(l.to_string()));
                         ui.close_menu();
                     }
                 }
@@ -145,7 +158,7 @@ pub fn menu(ui: &mut egui::Ui, lang: &Lang, m: &mut Menu) -> Option<String> {
                 let field = ui.add(egui::TextEdit::singleline(&mut m.custom).hint_text(lang.t("translate.other")).desired_width(150.0));
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.button(lang.t("translate.go")).clicked() || enter) && !m.custom.trim().is_empty() {
-                    chosen = Some(m.custom.trim().to_string());
+                    chosen = Some(Task::Translate(m.custom.trim().to_string()));
                     ui.close_menu();
                 }
             });
@@ -174,25 +187,27 @@ fn engine_for(app: &mut App, m: &'static ModelInfo) -> Arc<Engine> {
     }
 }
 
-/// Lance la traduction du texte visé vers `target` ; sans modèle, propose d'abord d'en
-/// télécharger un.
-pub fn start(app: &mut App, ctx: &egui::Context, target: String) {
+/// Lance le travail sur le texte visé (traduction ou correction) ; sans modèle, propose
+/// d'abord d'en télécharger un.
+pub fn start(app: &mut App, ctx: &egui::Context, task: Task) {
     if app.translate.busy() || text_edit::text_target(app).is_none() {
         return;
     }
-    if app.settings.translate.target != target {
-        app.settings.translate.target = target.clone();
-        app.save_settings();
+    if let Task::Translate(target) = &task {
+        if app.settings.translate.target != *target {
+            app.settings.translate.target = target.clone();
+            app.save_settings();
+        }
     }
     let Some(model) = ready_model(app) else {
-        open_dialog(app, Some(target));
+        open_dialog(app, Some(task));
         return;
     };
     let Some(t) = text_edit::text_target(app) else { return };
     let engine = engine_for(app, model);
     let cancel = Arc::new(AtomicBool::new(false));
-    let rx = translate::spawn(engine, t.text.clone(), target, cancel.clone(), ctx.clone());
-    app.translate.job = Some(Job { target: t, rx, cancel, progress: (0, 0) });
+    let rx = translate::spawn(engine, t.text.clone(), task.clone(), cancel.clone(), ctx.clone());
+    app.translate.job = Some(Job { task, target: t, rx, cancel, progress: (0, 0) });
 }
 
 /// Message d'erreur clair.
@@ -235,9 +250,17 @@ fn poll_job(app: &mut App, ctx: &egui::Context) {
     let job = app.translate.job.take().expect("traduction en cours");
     let lang = app.lang.clone();
     match result {
+        // Correction sans changement : rien à remplacer (pas d'étape d'annulation vide).
+        Ok(text) if job.task == Task::Correct && text == job.target.text => {
+            app.toasts.push(Tone::Info, lang.t("translate.no_mistake"), String::new());
+        }
         Ok(text) => {
             if text_edit::replace_target(app, &job.target, &text) {
-                app.toasts.push(Tone::Success, lang.t("translate.done"), app.settings.translate.target().to_string());
+                let (title, detail) = match &job.task {
+                    Task::Translate(target) => ("translate.done", target.clone()),
+                    Task::Correct => ("translate.corrected", String::new()),
+                };
+                app.toasts.push(Tone::Success, lang.t(title), detail);
             } else {
                 ctx.copy_text(text);
                 app.toasts.push(Tone::Info, lang.t("translate.copied"), lang.t("translate.copied_text"));
@@ -249,7 +272,8 @@ fn poll_job(app: &mut App, ctx: &egui::Context) {
             if e == Error::Corrupt || e == Error::NotInstalled {
                 app.translate.engine = None;
             }
-            app.toasts.push(Tone::Error, lang.t("translate.failed"), error_text(&lang, &e));
+            let title = if job.task == Task::Correct { "translate.correct_failed" } else { "translate.failed" };
+            app.toasts.push(Tone::Error, lang.t(title), error_text(&lang, &e));
         }
     }
 }
@@ -257,12 +281,12 @@ fn poll_job(app: &mut App, ctx: &egui::Context) {
 // ── Choix et téléchargement du modèle ───────────────────────────────────────
 
 /// Ouvre la fenêtre de choix, modèle conseillé pour cette machine coché.
-pub fn open_dialog(app: &mut App, then_translate: Option<String>) {
+pub fn open_dialog(app: &mut App, then: Option<Task>) {
     let resources = system::probe(&models_dir(app));
     let preferred = catalog::by_id(&app.settings.translate.model).filter(|m| system::fit(m, &resources) != Fit::NoSpace);
     let pick = preferred.or_else(|| system::recommended(&resources)).unwrap_or(&MODELS[0]);
     let choice = MODELS.iter().position(|m| m.id == pick.id).unwrap_or(0);
-    app.translate.dialog = Some(Dialog { choice, resources, then_translate });
+    app.translate.dialog = Some(Dialog { choice, resources, then });
 }
 
 fn start_download(app: &mut App, ctx: &egui::Context, m: &'static ModelInfo) {
@@ -303,9 +327,9 @@ fn poll_download(app: &mut App, ctx: &egui::Context) {
             app.settings.translate.model = model.id.to_string();
             app.save_settings();
             app.toasts.push(Tone::Success, lang.t("translate.installed"), model.name.to_string());
-            let then = app.translate.dialog.take().and_then(|d| d.then_translate);
-            if let Some(target) = then {
-                start(app, ctx, target);
+            let then = app.translate.dialog.take().and_then(|d| d.then);
+            if let Some(task) = then {
+                start(app, ctx, task);
             }
         }
         Err(Error::Cancelled) => {}
@@ -415,9 +439,9 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
             // Déjà présent : il devient simplement le modèle utilisé.
             app.settings.translate.model = m.id.to_string();
             app.save_settings();
-            let then = app.translate.dialog.take().and_then(|d| d.then_translate);
-            if let Some(t) = then {
-                start(app, ctx, t);
+            let then = app.translate.dialog.take().and_then(|d| d.then);
+            if let Some(task) = then {
+                start(app, ctx, task);
             }
         } else {
             start_download(app, ctx, m);

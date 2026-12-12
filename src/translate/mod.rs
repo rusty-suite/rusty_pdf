@@ -1,4 +1,5 @@
-//! Traduction du texte sélectionné par un petit modèle de langue **intégré**.
+//! Traduction et correction (orthographe, grammaire) du texte sélectionné par un petit
+//! modèle de langue **intégré**.
 //!
 //! - `engine` : moteur d'inférence compilé dans le programme (candle, Rust pur) ;
 //! - `catalog` : modèles proposés, figés (révision, taille, SHA-256) ;
@@ -108,15 +109,34 @@ impl Backend for engine::Engine {
     }
 }
 
-/// Consigne générale donnée au modèle.
-pub fn system_prompt(target: &str) -> String {
-    format!("You are a professional translator. You translate faithfully into {target}, word for word in meaning, and reply with the translation only.")
+/// Travail demandé au modèle sur le texte visé.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Task {
+    /// Traduire vers une langue (nom de la langue, dans n'importe quelle langue).
+    Translate(String),
+    /// Corriger l'orthographe, la grammaire et la ponctuation, sans changer de langue.
+    Correct,
 }
 
-/// Message envoyé pour un paragraphe : les petits modèles suivent mieux une consigne
-/// répétée juste avant le texte que dans le seul message système.
-pub fn user_prompt(text: &str, target: &str) -> String {
-    format!("Translate this text into {target}. Reply with the {target} translation only, without any comment.\n\n{text}")
+impl Task {
+    /// Consigne générale (message système).
+    pub fn system_prompt(&self) -> String {
+        match self {
+            Task::Translate(target) => format!("You are a professional translator. You translate faithfully into {target}, word for word in meaning, and reply with the translation only."),
+            Task::Correct => "You are a careful proofreader. You correct spelling, grammar and punctuation mistakes without translating, rephrasing or changing the meaning, and reply with the corrected text only.".to_string(),
+        }
+    }
+
+    /// Message envoyé pour un paragraphe : les petits modèles suivent mieux une consigne
+    /// répétée juste avant le texte que dans le seul message système.
+    pub fn user_prompt(&self, text: &str) -> String {
+        match self {
+            Task::Translate(target) => format!("Translate this text into {target}. Reply with the {target} translation only, without any comment.\n\n{text}"),
+            Task::Correct => format!(
+                "Correct the spelling, grammar and punctuation of this text. Keep its language, its words and its meaning; change only what is wrong. Reply with the corrected text only, without any comment.\n\n{text}"
+            ),
+        }
+    }
 }
 
 /// Retire ce qu'un petit modèle ajoute parfois autour de la traduction : bloc de code,
@@ -138,19 +158,19 @@ pub fn clean(out: &str) -> String {
     s.to_string()
 }
 
-/// Message d'avancement d'une traduction.
+/// Message d'avancement d'un travail (traduction, correction).
 pub enum Msg {
     /// Paragraphes traduits / total.
     Progress(usize, usize),
     Done(Result<String, Error>),
 }
 
-/// Traduit `text` paragraphe par paragraphe : les retours à la ligne et les lignes vides
+/// Traite `text` paragraphe par paragraphe : les retours à la ligne et les lignes vides
 /// restent exactement à leur place, et un long texte avance par étapes visibles.
-pub fn translate_text(backend: &dyn Backend, text: &str, target: &str, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<String, Error> {
+pub fn run(backend: &dyn Backend, text: &str, task: &Task, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<String, Error> {
     let lines: Vec<&str> = text.split('\n').collect();
     let total = lines.iter().filter(|l| !l.trim().is_empty()).count();
-    let system = system_prompt(target);
+    let system = task.system_prompt();
     let mut done = 0;
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
@@ -161,7 +181,7 @@ pub fn translate_text(backend: &dyn Backend, text: &str, target: &str, cancel: &
         progress(done, total);
         // Espaces de début gardés (retraits).
         let indent = &line[..line.len() - line.trim_start().len()];
-        let t = clean(&backend.chat(&system, &user_prompt(line.trim(), target), cancel)?);
+        let t = clean(&backend.chat(&system, &task.user_prompt(line.trim()), cancel)?);
         if t.is_empty() {
             return Err(Error::Empty);
         }
@@ -172,15 +192,15 @@ pub fn translate_text(backend: &dyn Backend, text: &str, target: &str, cancel: &
     Ok(out.join("\n"))
 }
 
-/// Lance une traduction sur un fil à part ; `ctx` redessine l'interface à chaque étape.
-pub fn spawn(backend: Arc<dyn Backend>, text: String, target: String, cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Msg> {
+/// Lance un travail sur un fil à part ; `ctx` redessine l'interface à chaque étape.
+pub fn spawn(backend: Arc<dyn Backend>, text: String, task: Task, cancel: Arc<AtomicBool>, ctx: egui::Context) -> Receiver<Msg> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let progress = |d, t| {
             let _ = tx.send(Msg::Progress(d, t));
             ctx.request_repaint();
         };
-        let r = translate_text(backend.as_ref(), &text, &target, &cancel, &progress);
+        let r = run(backend.as_ref(), &text, &task, &cancel, &progress);
         let _ = tx.send(Msg::Done(r));
         ctx.request_repaint();
     });
@@ -197,7 +217,7 @@ mod tests {
 
     impl Backend for Upper {
         fn chat(&self, system: &str, user: &str, _: &AtomicBool) -> Result<String, Error> {
-            assert!(system.contains("into Deutsch"));
+            assert!(system.contains("into Deutsch") || system.contains("proofreader"));
             let text = user.split_once("\n\n").map(|(_, t)| t).unwrap_or(user);
             self.0.lock().unwrap().push(text.to_string());
             Ok(format!("« {} »", text.to_uppercase()))
@@ -208,10 +228,22 @@ mod tests {
     fn paragraphs_are_translated_one_by_one_and_layout_is_kept() {
         let b = Upper(Mutex::new(vec![]));
         let steps = Mutex::new(vec![]);
-        let out = translate_text(&b, "Bonjour\n\n  - un point\nfin", "Deutsch", &AtomicBool::new(false), &|d, t| steps.lock().unwrap().push((d, t))).unwrap();
+        let task = Task::Translate("Deutsch".into());
+        let out = run(&b, "Bonjour\n\n  - un point\nfin", &task, &AtomicBool::new(false), &|d, t| steps.lock().unwrap().push((d, t))).unwrap();
         assert_eq!(out, "BONJOUR\n\n  - UN POINT\nFIN");
         assert_eq!(*b.0.lock().unwrap(), vec!["Bonjour", "- un point", "fin"]);
         assert_eq!(steps.lock().unwrap().last(), Some(&(3, 3)));
+    }
+
+    #[test]
+    fn correction_keeps_the_language_and_sends_the_text_after_the_instruction() {
+        let t = Task::Correct;
+        assert!(t.system_prompt().contains("without translating"));
+        let u = t.user_prompt("Il ont manger.");
+        assert!(u.ends_with("\n\nIl ont manger."));
+        assert!(u.contains("Keep its language"));
+        let b = Upper(Mutex::new(vec![]));
+        assert_eq!(run(&b, "a\nb", &t, &AtomicBool::new(false), &|_, _| {}).unwrap(), "A\nB");
     }
 
     #[test]

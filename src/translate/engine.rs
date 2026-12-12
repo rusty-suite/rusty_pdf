@@ -170,6 +170,19 @@ mod real_model {
 
     #[test]
     #[ignore]
+    fn real_model_corrects() {
+        let e = engine();
+        let no = AtomicBool::new(false);
+        for text in ["Les enfant on manger une pome hier.", "Ich habe gestern eine Apfel gegessen.", "She dont like apples."] {
+            let t0 = std::time::Instant::now();
+            let out = crate::translate::run(&e, text, &crate::translate::Task::Correct, &no, &|_, _| {}).expect("correction");
+            eprintln!("[correct] {text} -> {out}  ({:.1} s)", t0.elapsed().as_secs_f32());
+            assert!(!out.is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn real_model_translates() {
         let e = engine();
         let no = AtomicBool::new(false);
@@ -180,11 +193,11 @@ mod real_model {
         ];
         for (text, target) in cases {
             let t0 = std::time::Instant::now();
-            let out = crate::translate::translate_text(&e, text, target, &no, &|_, _| {}).expect("traduction");
+            let out = crate::translate::run(&e, text, &crate::translate::Task::Translate(target.into()), &no, &|_, _| {}).expect("traduction");
             eprintln!("[{target}] {text} -> {out}  ({:.1} s)", t0.elapsed().as_secs_f32());
             assert!(!out.is_empty() && out != text);
         }
-        let out = crate::translate::translate_text(&e, "Bonjour, comment allez-vous ?", "English", &no, &|_, _| {}).unwrap().to_lowercase();
+        let out = crate::translate::run(&e, "Bonjour, comment allez-vous ?", &crate::translate::Task::Translate("English".into()), &no, &|_, _| {}).unwrap().to_lowercase();
         assert!(out.contains("hello") || out.contains("good"), "{out}");
     }
 }

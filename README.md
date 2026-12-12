@@ -29,6 +29,8 @@ Fait partie de la **Rusty Suite**.
   une fois sur demande (HTTPS, version figée, SHA-256 vérifié) ; le modèle qui convient à
   l'ordinateur (place libre, mémoire, processeur) est proposé. Les textes ne quittent jamais
   l'ordinateur.
+- **Correction intégrée** : orthographe, grammaire et ponctuation du texte sélectionné,
+  corrigées par le même modèle, sans changer de langue (aide à la relecture).
 - **Polices importées** : TrueType (.ttf, .otf à contours TrueType), intégrées aux PDF.
 - **Séparation** : toutes les N pages, une page par fichier, par plages ou avant les pages
   sélectionnées.
