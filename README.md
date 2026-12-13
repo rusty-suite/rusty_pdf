@@ -23,7 +23,7 @@ Fait partie de la **Rusty Suite**.
   (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
   style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,
   alignement, listes ; un style par mot.
-- **Traduction intégrée** : le texte sélectionné (ou toute une zone de texte) est traduit
+- **Traduction intégrée** : le texte sélectionné (d'une zone de texte ou de la page) est traduit
   dans la langue choisie par un petit modèle de langue (Qwen2.5, Apache-2.0) exécuté par le
   programme lui-même, sur le processeur, sans logiciel à installer. Le modèle est téléchargé
   une fois sur demande (HTTPS, version figée, SHA-256 vérifié) ; le modèle qui convient à
@@ -31,6 +31,13 @@ Fait partie de la **Rusty Suite**.
   l'ordinateur.
 - **Correction intégrée** : orthographe, grammaire et ponctuation du texte sélectionné,
   corrigées par le même modèle, sans changer de langue (aide à la relecture).
+- **Sélection du texte de la page** : avec l'outil Sélection, on surligne le texte d'origine
+  du PDF en le glissant (double-clic : un mot), sans passer en modification. Une petite barre
+  propose Copier (ou Ctrl+C), Corriger et Traduire.
+- **Bulle de résultat** : traduction et correction s'affichent dans une bulle posée
+  par-dessus la page, comme un calque : le document ne change pas. Copier, ou fermer avec la
+  croix (Échap). Pour une zone de texte en modification, « Remplacer » applique le résultat
+  (annulable par Ctrl+Z).
 - **Polices importées** : TrueType (.ttf, .otf à contours TrueType), intégrées aux PDF.
 - **Séparation** : toutes les N pages, une page par fichier, par plages ou avant les pages
   sélectionnées.

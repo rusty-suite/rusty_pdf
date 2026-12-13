@@ -200,4 +200,20 @@ mod real_model {
         let out = crate::translate::run(&e, "Bonjour, comment allez-vous ?", &crate::translate::Task::Translate("English".into()), &no, &|_, _| {}).unwrap().to_lowercase();
         assert!(out.contains("hello") || out.contains("good"), "{out}");
     }
+
+    /// Titre et fragment mal lu : traduits ou recopiés, jamais une réponse du modèle.
+    #[test]
+    #[ignore]
+    fn real_model_keeps_titles_and_fragments_as_text() {
+        let e = engine();
+        let no = AtomicBool::new(false);
+        for text in ["TEST A colleague leaving – 10.12.2026", "TE T A co ea e ea", "Invoice"] {
+            for task in [crate::translate::Task::Translate("Français".into()), crate::translate::Task::Correct] {
+                let out = crate::translate::run(&e, text, &task, &no, &|_, _| {}).expect("travail");
+                eprintln!("{task:?} {text} -> {out}");
+                let l = out.to_lowercase();
+                assert!(!l.contains("comprends") && !l.contains("understand") && !l.contains("pouvez-vous") && !l.contains("could you"), "{out}");
+            }
+        }
+    }
 }

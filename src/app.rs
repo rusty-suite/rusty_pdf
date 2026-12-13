@@ -585,6 +585,7 @@ impl App {
                 project.insert_source(&info, None);
                 self.doc = Some(Doc::new(project, vec![id]));
                 self.viewer.reset();
+                self.translate.forget();
                 self.pages.clear();
                 self.add_recent(&path);
             }
@@ -601,6 +602,7 @@ impl App {
                 doc.dirty = true;
                 self.doc = Some(doc);
                 self.viewer.reset();
+                self.translate.forget();
                 self.pages.clear();
                 self.section = Section::Document;
                 self.toasts.push(Tone::Success, self.lang.t("recovery.restored"), self.lang.t("recovery.restored_text"));
@@ -668,6 +670,7 @@ impl App {
             self.release(doc.owned);
         }
         self.viewer.reset();
+        self.translate.forget();
         self.pages.clear();
         if self.tabs.get(self.active_tab).is_some_and(|t| t.parked.is_none()) {
             self.tabs.remove(self.active_tab);
@@ -697,12 +700,14 @@ impl App {
         } else if self.tabs.get(self.active_tab).is_some_and(|t| t.parked.is_none()) {
             // Onglet actif déjà vide : réutilisé.
             self.viewer.reset();
+            self.translate.forget();
             self.pages.clear();
             return;
         }
         self.tabs.push(TabSlot { parked: None });
         self.active_tab = self.tabs.len() - 1;
         self.viewer.reset();
+        self.translate.forget();
         self.pages.clear();
     }
 

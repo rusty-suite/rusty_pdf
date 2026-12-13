@@ -162,19 +162,7 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
         let bottom = line.iter().map(|p| p.bottom).fold(f32::MAX, f32::min);
         let top = line.iter().map(|p| p.top).fold(f32::MIN, f32::max);
         let first = &line[0];
-        let mut text = String::new();
-        let mut prev_right: Option<f32> = None;
-        for p in &line {
-            // Espace entre deux morceaux éloignés, s'il n'y en a pas déjà un.
-            if let Some(r) = prev_right {
-                if p.left - r > p.size * 0.18 && !text.ends_with(' ') && !p.text.starts_with(' ') {
-                    text.push(' ');
-                }
-            }
-            text.push_str(&p.text);
-            prev_right = Some(p.right);
-        }
-        let text = text.trim_end().to_string();
+        let text = line_text(&line);
         // Ligne de glyphes illisibles : gardée (texte vide) si elle a une surface.
         if text.trim().is_empty() && (right - left < 1.0 || top - bottom < 1.0) {
             continue;
@@ -188,23 +176,77 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
     Ok(items)
 }
 
-/// Regroupe les morceaux par ligne : même ligne de base (à un tiers de corps près), même
-/// taille (à 15 % près), écart horizontal raisonnable. Chaque ligne est triée de gauche à droite.
-fn group_lines(mut pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
-    pieces.sort_by(|a, b| b.bottom.total_cmp(&a.bottom).then(a.left.total_cmp(&b.left)));
-    let mut lines: Vec<Vec<Piece>> = Vec::new();
-    'next: for p in pieces {
-        for line in lines.iter_mut() {
-            let last = line.last().unwrap();
-            let same_base = (last.bottom - p.bottom).abs() < last.size.min(p.size) * 0.35;
-            let same_size = (last.size - p.size).abs() <= last.size.max(p.size) * 0.15;
-            let gap = p.left - last.right;
-            if same_base && same_size && gap > -last.size * 0.5 && gap < last.size * 1.5 {
-                line.push(p);
-                continue 'next;
+/// Texte d'une ligne (morceaux triés de gauche à droite) : une espace entre deux morceaux
+/// éloignés, s'il n'y en a pas déjà une.
+fn line_text(line: &[Piece]) -> String {
+    let mut text = String::new();
+    let mut prev_right: Option<f32> = None;
+    for p in line {
+        if let Some(r) = prev_right {
+            if p.left - r > p.size * 0.18 && !text.ends_with(' ') && !p.text.starts_with(' ') {
+                text.push(' ');
             }
         }
-        lines.push(vec![p]);
+        text.push_str(&p.text);
+        prev_right = Some(p.right);
+    }
+    text.trim_end().to_string()
+}
+
+/// Recouvrement vertical de deux intervalles.
+fn v_overlap(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.1.min(b.1) - a.0.max(b.0)).max(0.0)
+}
+
+/// Regroupe les morceaux par ligne, puis chaque ligne en blocs séparés par un grand écart
+/// horizontal (colonnes). Chaque ligne est triée de gauche à droite, les lignes de haut en bas.
+///
+/// Une ligne se reconnaît au **recouvrement vertical** de ses morceaux (au moins la moitié
+/// de la hauteur du plus petit) et à leur taille voisine (15 % près), jamais au seul bas
+/// des morceaux : les rectangles sont ceux des glyphes, si bien que « g » descend plus bas
+/// que « T » et que « o » s'arrête plus haut. Certains PDF écrivent chaque lettre dans un
+/// objet à part ; comparer les bas coupait alors une ligne en morceaux superposés, et
+/// « Modifier le contenu » n'en masquait qu'une partie (texte d'origine resté visible,
+/// texte repris incomplet).
+fn group_lines(mut pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
+    let center = |p: &Piece| (p.bottom + p.top) * 0.5;
+    pieces.sort_by(|a, b| center(b).total_cmp(&center(a)).then(a.left.total_cmp(&b.left)));
+    // Bandes : (bas, haut, taille de référence, morceaux).
+    let mut bands: Vec<(f32, f32, f32, Vec<Piece>)> = Vec::new();
+    for p in pieces {
+        let h = (p.top - p.bottom).max(0.01);
+        let found = bands.iter_mut().find(|(bottom, top, size, _)| {
+            let same_size = (*size - p.size).abs() <= size.max(p.size) * 0.15;
+            let need = h.min(top - bottom).max(0.01) * 0.5;
+            same_size && v_overlap((*bottom, *top), (p.bottom, p.top)) >= need
+        });
+        match found {
+            Some(band) => {
+                band.0 = band.0.min(p.bottom);
+                band.1 = band.1.max(p.top);
+                band.3.push(p);
+            }
+            None => bands.push((p.bottom, p.top, p.size, vec![p])),
+        }
+    }
+    bands.sort_by(|a, b| ((b.0 + b.1) * 0.5).total_cmp(&((a.0 + a.1) * 0.5)));
+    let mut lines = Vec::new();
+    for (_, _, _, mut band) in bands {
+        band.sort_by(|a, b| a.left.total_cmp(&b.left));
+        let mut line: Vec<Piece> = Vec::new();
+        for p in band {
+            // Grand écart : autre colonne, autre élément.
+            if let Some(last) = line.last() {
+                let right = line.iter().map(|q| q.right).fold(f32::MIN, f32::max);
+                if p.left - right >= last.size.max(p.size) * 1.5 {
+                    lines.push(std::mem::take(&mut line));
+                }
+            }
+            line.push(p);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
     }
     lines
 }
@@ -351,5 +393,45 @@ mod tests {
         assert!(texts.contains(&vec![3]));
         assert!(texts.contains(&vec![4]));
         assert!(texts.contains(&vec![5]));
+    }
+
+    /// Une lettre par objet, rectangles de glyphes (ascendantes, descendantes, x-height) :
+    /// toute la ligne forme un seul élément, dans l'ordre, et son texte est complet.
+    #[test]
+    fn one_glyph_per_object_still_makes_one_line() {
+        let size = 18.0;
+        let base = 700.0;
+        let mut pieces = Vec::new();
+        let mut x = 50.0;
+        // (lettre, bas, haut) relatifs à la ligne de base.
+        let shape = |c: char| -> (f32, f32) {
+            match c {
+                'g' | 'p' | 'q' | 'y' => (-0.22, 0.52),
+                'l' | 'b' | 'd' | 'h' | 'k' | 'T' | 'E' | 'S' | 'A' | 'i' => (0.0, 0.72),
+                '.' => (0.0, 0.1),
+                '1' | '2' | '0' | '6' => (0.0, 0.7),
+                '–' => (0.25, 0.32),
+                _ => (0.0, 0.52),
+            }
+        };
+        let text = "TEST A colleague leaving – 10.12.2026";
+        for (k, c) in text.chars().enumerate() {
+            let w = size * 0.5;
+            if c != ' ' {
+                let (b, t) = shape(c);
+                let mut p = piece(k as u32, x, x + w, base + b * size, size, &c.to_string());
+                p.top = base + t * size;
+                pieces.push(p);
+            }
+            x += if c == ' ' { size * 0.28 } else { w };
+        }
+        // Ligne suivante, interligne serré.
+        pieces.push(piece(900, 50.0, 120.0, base - size * 1.15, size, "Next"));
+        // Ordre d'arrivée mélangé.
+        pieces.reverse();
+        let lines = group_lines(pieces);
+        assert_eq!(lines.len(), 2, "{:?}", lines.iter().map(|l| line_text(l)).collect::<Vec<_>>());
+        assert_eq!(line_text(&lines[0]), text);
+        assert_eq!(line_text(&lines[1]), "Next");
     }
 }

@@ -12,6 +12,7 @@ pub mod settings;
 pub mod split;
 pub mod stamp;
 pub mod text_edit;
+pub mod text_select;
 pub mod thumbs;
 pub mod translate;
 pub mod viewer;
