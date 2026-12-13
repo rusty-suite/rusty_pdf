@@ -216,4 +216,30 @@ mod real_model {
             }
         }
     }
+
+    /// Plusieurs langues à la suite avec le même moteur : chaque requête repart de zéro et
+    /// suit la langue demandée.
+    #[test]
+    #[ignore]
+    fn real_model_switches_languages() {
+        let e = engine();
+        let no = AtomicBool::new(false);
+        let text = "The meeting is postponed until next Monday.";
+        let expect: [(&str, &[&str]); 8] = [
+            ("Español", &["reunión", "lunes"]),
+            ("Deutsch", &["Besprechung", "Treffen", "Sitzung", "Montag"]),
+            ("Italiano", &["riunione", "lunedì", "incontro"]),
+            ("Русский", &[]),
+            ("日本語", &[]),
+            ("Português", &["reunião", "segunda"]),
+            ("Ελληνικά", &[]),
+            ("Français", &["réunion", "lundi"]),
+        ];
+        for (target, words) in expect {
+            let out = crate::translate::run(&e, text, &crate::translate::Task::Translate(target.into()), &no, &|_, _| {}).expect("traduction");
+            eprintln!("[{target}] {out}");
+            assert!(crate::translate::script_ok(target, &out), "{target}: {out}");
+            assert!(words.is_empty() || words.iter().any(|w| out.to_lowercase().contains(&w.to_lowercase())), "{target}: {out}");
+        }
+    }
 }

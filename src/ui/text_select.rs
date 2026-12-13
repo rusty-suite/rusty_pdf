@@ -193,7 +193,8 @@ pub fn paint(app: &mut App, ui: &egui::Ui, page: usize, geom: PageGeom) {
     let lang = app.lang.clone();
     let mut menu = translate::Menu::load(app, true);
     let (mut task, mut copy_clicked) = (None, false);
-    egui::Area::new(egui::Id::new("text_sel_bar")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(pos).constrain_to(ui.clip_rect()).show(&ctx, |ui| {
+    // Plan « Middle » : devant la page, derrière les menus qu'elle ouvre (langues).
+    egui::Area::new(egui::Id::new("text_sel_bar")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(pos).constrain_to(ui.clip_rect()).show(&ctx, |ui| {
         egui::Frame::popup(ui.style()).inner_margin(rusty_ui::theme::margin(tk::SPACE_1)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 copy_clicked = super::toggle_icon(ui, false, ph::COPY, &lang.t("select.copy")).clicked();

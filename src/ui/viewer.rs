@@ -989,6 +989,12 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     if text_edit::pointer(app, ui, i, geom, &resp) {
         return;
     }
+    // Pointeur sur un menu, une barre ou une bulle posés sur la page : le clic leur
+    // appartient, la page ne réagit pas (sauf geste déjà commencé sur elle).
+    let gesture = app.viewer.drag.is_some() || app.viewer.text.sel.is_some_and(|s| s.dragging);
+    if ui.ctx().is_pointer_over_area() && !gesture {
+        return;
+    }
     let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
         return;
     };

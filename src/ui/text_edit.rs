@@ -650,7 +650,8 @@ pub fn floating_bar(app: &mut App, ctx: &egui::Context, page: usize, geom: PageG
     // en dessous s'il n'y a pas la place en haut de l'écran.
     let room_above = r.top() - ctx.screen_rect().top() > 160.0;
     let (pos, pivot) = if room_above { (r.left_top() - Vec2::new(0.0, 10.0), egui::Align2::LEFT_BOTTOM) } else { (r.left_bottom() + Vec2::new(0.0, 10.0), egui::Align2::LEFT_TOP) };
-    egui::Area::new(egui::Id::new("rich_bar")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(pos).show(ctx, |ui| {
+    // Plan « Middle » : devant la page, derrière ses propres menus (polices, langues).
+    egui::Area::new(egui::Id::new("rich_bar")).order(egui::Order::Middle).pivot(pivot).fixed_pos(pos).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).inner_margin(rusty_ui::theme::margin(tk::SPACE_2)).show(ui, |ui| {
             ui.set_max_width(900.0);
             style_bar(app, ui);
