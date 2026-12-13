@@ -28,9 +28,9 @@ use std::sync::Arc;
 /// Langue cible par défaut.
 pub const DEFAULT_TARGET: &str = "English";
 
-/// Langues proposées dans le menu, chacune dans sa propre langue : le modèle les comprend
-/// telles quelles et aucune traduction de l'interface n'est nécessaire. Toute autre langue
-/// peut être saisie à la main.
+/// Langues proposées dans le menu, chacune dans sa propre langue (aucune traduction de
+/// l'interface n'est nécessaire) ; la consigne au modèle ajoute leur nom anglais
+/// (`prompt_language`). Toute autre langue peut être saisie à la main.
 pub const LANGUAGES: &[&str] = &[
     "English",
     "Français",
@@ -53,6 +53,89 @@ pub const LANGUAGES: &[&str] = &[
     "日本語",
     "한국어",
 ];
+
+/// Nom anglais de chaque langue du menu, et son écriture quand elle n'est pas latine.
+/// Les petits modèles suivent mal une consigne anglaise qui nomme la langue dans sa propre
+/// écriture (« into 日本語 ») : la consigne donne les deux (« Japanese (日本語) »), et le
+/// résultat d'une langue à écriture propre est vérifié (voir `script_ok`).
+const LANGUAGE_INFO: &[(&str, &str, Option<Script>)] = &[
+    ("English", "English", None),
+    ("Français", "French", None),
+    ("Deutsch", "German", None),
+    ("Italiano", "Italian", None),
+    ("Español", "Spanish", None),
+    ("Português", "Portuguese", None),
+    ("Nederlands", "Dutch", None),
+    ("Polski", "Polish", None),
+    ("Čeština", "Czech", None),
+    ("Svenska", "Swedish", None),
+    ("Русский", "Russian", Some(Script::Cyrillic)),
+    ("Українська", "Ukrainian", Some(Script::Cyrillic)),
+    ("Türkçe", "Turkish", None),
+    ("Ελληνικά", "Greek", Some(Script::Greek)),
+    ("العربية", "Arabic", Some(Script::Arabic)),
+    ("עברית", "Hebrew", Some(Script::Hebrew)),
+    ("हिन्दी", "Hindi", Some(Script::Devanagari)),
+    ("中文", "Chinese", Some(Script::Han)),
+    ("日本語", "Japanese", Some(Script::Japanese)),
+    ("한국어", "Korean", Some(Script::Hangul)),
+];
+
+/// Écriture attendue d'une traduction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Script {
+    Cyrillic,
+    Greek,
+    Arabic,
+    Hebrew,
+    Devanagari,
+    Han,
+    Japanese,
+    Hangul,
+}
+
+impl Script {
+    fn has(self, c: char) -> bool {
+        let u = c as u32;
+        let han = (0x4E00..=0x9FFF).contains(&u) || (0x3400..=0x4DBF).contains(&u);
+        match self {
+            Script::Cyrillic => (0x0400..=0x04FF).contains(&u),
+            Script::Greek => (0x0370..=0x03FF).contains(&u) || (0x1F00..=0x1FFF).contains(&u),
+            Script::Arabic => (0x0600..=0x06FF).contains(&u) || (0x0750..=0x077F).contains(&u),
+            Script::Hebrew => (0x0590..=0x05FF).contains(&u),
+            Script::Devanagari => (0x0900..=0x097F).contains(&u),
+            Script::Han => han,
+            Script::Japanese => han || (0x3040..=0x30FF).contains(&u),
+            Script::Hangul => (0xAC00..=0xD7AF).contains(&u) || (0x1100..=0x11FF).contains(&u),
+        }
+    }
+}
+
+/// Langue du menu correspondant à `target` (nom local ou anglais, sans casse).
+fn language(target: &str) -> Option<&'static (&'static str, &'static str, Option<Script>)> {
+    let t = target.trim().to_lowercase();
+    LANGUAGE_INFO.iter().find(|(name, en, _)| name.to_lowercase() == t || en.to_lowercase() == t)
+}
+
+/// Nom de la langue dans la consigne : « German (Deutsch) » pour une langue du menu, le
+/// texte saisi tel quel sinon.
+pub fn prompt_language(target: &str) -> String {
+    match language(target) {
+        Some((name, en, _)) if name != en => format!("{en} ({name})"),
+        Some((_, en, _)) => en.to_string(),
+        None => target.trim().to_string(),
+    }
+}
+
+/// Le résultat est-il écrit dans l'écriture de la langue cible (au moins la moitié des
+/// lettres : un nom propre étranger reste permis) ? Toujours vrai pour les
+/// langues en alphabet latin et celles saisies à la main (rien de sûr à vérifier), et pour
+/// un texte sans lettres (nombres, codes).
+pub fn script_ok(target: &str, output: &str) -> bool {
+    let Some((_, _, Some(script))) = language(target) else { return true };
+    let letters: Vec<char> = output.chars().filter(|c| c.is_alphabetic()).collect();
+    letters.is_empty() || letters.iter().filter(|c| script.has(**c)).count() * 2 >= letters.len()
+}
 
 /// Réglages de la traduction (enregistrés avec les paramètres du programme).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -122,7 +205,12 @@ impl Task {
     /// Consigne générale (message système).
     pub fn system_prompt(&self) -> String {
         match self {
-            Task::Translate(target) => format!("You are a professional translator. You translate faithfully into {target}, word for word in meaning, and reply with the translation only."),
+            Task::Translate(target) => {
+                let target = prompt_language(target);
+                format!(
+                    "You are a professional translator. You translate every sentence into {target}. Proper names, codes, numbers and dates stay as they are. You never answer, question or comment the text, and you reply with the {target} translation only."
+                )
+            }
             Task::Correct => "You are a careful proofreader. You correct spelling, grammar and punctuation mistakes without translating, rephrasing or changing the meaning, and reply with the corrected text only.".to_string(),
         }
     }
@@ -133,9 +221,12 @@ impl Task {
     /// était pris pour une question (« Je ne comprends pas ce que vous demandez »).
     pub fn user_prompt(&self, text: &str) -> String {
         match self {
-            Task::Translate(target) => format!(
-                "Translate the text between <text> and </text> into {target}. It may be a title, a name or an incomplete fragment: translate what can be translated and copy the rest unchanged. Never answer it, ask about it or comment on it. Reply with the {target} translation only.\n\n<text>{text}</text>"
-            ),
+            Task::Translate(target) => {
+                let target = prompt_language(target);
+                format!(
+                "Translate into {target}:\n\n<text>{text}</text>"
+            )
+            }
             Task::Correct => format!(
                 "Correct the spelling, grammar and punctuation of the text between <text> and </text>. Keep its language, its words and its meaning; change only what is wrong, and copy unchanged what you do not understand. Never answer it or comment on it. Reply with the corrected text only.\n\n<text>{text}</text>"
             ),
@@ -225,7 +316,15 @@ pub fn run(backend: &dyn Backend, text: &str, task: &Task, cancel: &AtomicBool, 
         progress(done, total);
         // Espaces de début gardés (retraits).
         let indent = &line[..line.len() - line.trim_start().len()];
-        let t = clean(&backend.chat(&system, &task.user_prompt(line.trim()), cancel)?);
+        let mut t = clean(&backend.chat(&system, &task.user_prompt(line.trim()), cancel)?);
+        // Langue à écriture propre mais résultat dans une autre écriture (souvent resté en
+        // anglais) : un second essai, consigne de langue répétée en tête du message.
+        if let Task::Translate(target) = task {
+            if !script_ok(target, &t) {
+                let again = format!("Write the answer in {}.\n{}", prompt_language(target), task.user_prompt(line.trim()));
+                t = clean(&backend.chat(&system, &again, cancel)?);
+            }
+        }
         if t.is_empty() {
             return Err(Error::Empty);
         }
@@ -265,7 +364,7 @@ mod tests {
 
     impl Backend for Upper {
         fn chat(&self, system: &str, user: &str, _: &AtomicBool) -> Result<String, Error> {
-            assert!(system.contains("into Deutsch") || system.contains("proofreader"));
+            assert!(system.contains("into German (Deutsch)") || system.contains("proofreader"));
             let text = user.rsplit_once("<text>").and_then(|(_, t)| t.strip_suffix("</text>")).expect("texte entre balises");
             self.0.lock().unwrap().push(text.to_string());
             if system.contains("proofreader") {
@@ -320,5 +419,19 @@ mod tests {
         assert!(!plausible(&tr, "TE T A co ea e ea", "Je ne peux pas traduire ce texte car il semble être une phrase en wolof. Pourriez-vous reformuler votre demande ?"));
         assert!(plausible(&Task::Correct, "She dont like apples.", "She doesn't like apples."));
         assert!(!plausible(&Task::Correct, "TE T A co ea e ea", "The text is already correct."));
+    }
+
+    #[test]
+    fn target_language_is_named_in_english_and_its_own_script() {
+        assert_eq!(prompt_language("Deutsch"), "German (Deutsch)");
+        assert_eq!(prompt_language("日本語"), "Japanese (日本語)");
+        assert_eq!(prompt_language("english"), "English");
+        assert_eq!(prompt_language(" Klingon "), "Klingon");
+        assert!(script_ok("Русский", "Встреча перенесена."));
+        assert!(!script_ok("Русский", "The meeting is postponed."));
+        assert!(!script_ok("Русский", "Заседание postponed until next Monday."));
+        assert!(script_ok("日本語", "会議は延期されました。"));
+        assert!(script_ok("Deutsch", "anything"));
+        assert!(script_ok("中文", "2026"));
     }
 }

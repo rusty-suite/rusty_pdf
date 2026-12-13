@@ -8,6 +8,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.16.1] - 2026-12-13
+
+### Corrigé
+- Traduction vers d'autres langues que l'anglais et le français : la langue choisie est maintenant donnée au modèle par son nom anglais et son nom local (« Japanese (日本語) »), et chaque traduction est une requête neuve dans cette langue. Pour les langues à écriture propre (russe, ukrainien, grec, arabe, hébreu, hindi, chinois, japonais, coréen), un résultat resté en grande partie dans une autre écriture est redemandé une fois. La consigne a aussi été simplifiée : le modèle ne recopie plus des phrases entières en anglais.
+- Les listes de langues et les autres menus s'affichent toujours devant la barre de sélection, la bulle de traduction et la barre de texte. Un clic dans un menu ne sélectionne plus le texte de la page situé derrière.
+
+
 ## [0.16.0] - 2026-12-13
 
 ### Ajouté

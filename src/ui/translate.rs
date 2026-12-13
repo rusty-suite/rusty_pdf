@@ -364,8 +364,10 @@ pub fn bubble(app: &mut App, ui: &egui::Ui, page: usize, geom: PageGeom) {
     let text = app.translate.bubble.as_ref().map(|b| b.text.clone()).unwrap_or_default();
     let mut action = None;
     let mut stop = false;
+    // Plan « Middle » : au-dessus de la page, mais sous les menus (liste des langues),
+    // qui restent toujours devant et cliquables.
     egui::Area::new(egui::Id::new("translate_bubble"))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .pivot(egui::Align2::LEFT_TOP)
         .fixed_pos(pos)
         .constrain_to(ui.clip_rect())
