@@ -8,6 +8,17 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.17.0] - 2026-12-14
+
+### Ajouté
+- Sélection de texte : deux poignées (début et fin) permettent d'ajuster la sélection après coup ; le curseur change au survol d'une poignée et un simple clic dessus ne retire pas la sélection.
+
+### Corrigé
+- Fermer le dernier document ne ferme plus le programme : une nouvelle demande de fermeture juste après (même geste répété) est ignorée, et le programme reste ouvert tant qu'un document s'ouvre, s'enregistre ou qu'une question attend une réponse. Chaque décision est notée dans le journal.
+
+### Modifié
+- Kit Rusty Suite v0.25.1 : plus aucun programme système lancé (ouverture de dossier par l'API de Windows, mode service sans PowerShell).
+
 ## [0.16.2] - 2026-12-14
 
 ### Corrigé
