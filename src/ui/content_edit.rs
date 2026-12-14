@@ -175,6 +175,26 @@ pub fn erase(app: &mut App, i: usize, p: (f32, f32)) {
     page.hidden.extend(objects.into_iter().filter(|o| !page.hidden.contains(o)).collect::<Vec<_>>());
 }
 
+/// Gomme avec « texte du PDF » coché : objets des lignes de texte d'origine sous les points
+/// donnés (pas encore masqués). Vide si la page n'est pas modifiable ou si son contenu est
+/// encore en lecture (demandé au moteur : il sera prêt aux passages suivants).
+pub fn text_objects_at(app: &mut App, i: usize, points: &[(f32, f32)]) -> Vec<u32> {
+    let page = app.doc.as_ref().unwrap().project.pages[i].clone();
+    let Some(key) = source_of(&page) else { return vec![] };
+    let Some(items) = items_of(app, key) else { return vec![] };
+    let mut out: Vec<u32> = Vec::new();
+    for &p in points {
+        if let Some(it) = item_at(&page, &items, &app.sources, p).filter(|it| matches!(it.kind, ContentKind::Text { .. })) {
+            for &o in &it.objects {
+                if !out.contains(&o) && !page.hidden.contains(&o) {
+                    out.push(o);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Masque les objets d'origine et ajoute leur remplaçant, en une seule étape d'annulation.
 fn replace(app: &mut App, i: usize, objects: &[u32], overlay: Overlay) -> usize {
     let page = &mut app.doc.as_mut().unwrap().edit().pages[i];

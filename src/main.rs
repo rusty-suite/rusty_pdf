@@ -12,6 +12,7 @@
 mod app;
 mod convert;
 mod engine;
+mod erase;
 mod explorer;
 mod fonts;
 mod geometry;

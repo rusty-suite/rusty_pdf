@@ -6,7 +6,7 @@ use super::{color_button, family_select, icons, orientation_select, pages_label,
 use crate::geometry::Fit;
 use crate::app::App;
 use crate::lang::Lang;
-use crate::model::{Align, Color, Compression, ImageData, Overlay, PageRef, Stroke, TextStyle};
+use crate::model::{Align, Color, Compression, ImageData, Overlay, PageRef, ShapeKind, Stroke, TextStyle};
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -213,7 +213,18 @@ fn selected(app: &mut App, ui: &mut egui::Ui, (pg, oi): (usize, usize)) -> bool 
                 None => return false,
             }
         }
-        Overlay::Shape { stroke, fill, .. } => {
+        Overlay::Shape { stroke, fill, kind, .. } => {
+            // Forme modifiable après coup : rectangle ou ellipse, même cadre.
+            let kinds = [ShapeKind::Rectangle, ShapeKind::Ellipse];
+            let labels = [lang.t("tool.rectangle"), lang.t("tool.ellipse")];
+            let mut idx = kinds.iter().position(|k| k == kind).unwrap_or(0);
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("props.shape"));
+                if ui_kit::select(ui, "shape_kind", &mut idx, &labels) {
+                    *kind = kinds[idx];
+                    changed = true;
+                }
+            });
             let mut has_stroke = stroke.is_some();
             if ui.checkbox(&mut has_stroke, Text::Label.rich(lang.t("props.outline"))).changed() {
                 *stroke = has_stroke.then(Stroke::default);
@@ -399,6 +410,22 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
                     label(ui, &lang.t("tool.whiteout_width"));
                     ui.add(egui::Slider::new(&mut v.eraser_width, 2.0..=60.0).suffix(" pt"));
                 });
+            }
+        }
+        Tool::Eraser => {
+            // Taille du pinceau (même réglage que le stylo effaceur) et familles effacées.
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("tool.whiteout_width"));
+                ui.add(egui::Slider::new(&mut v.eraser_width, 2.0..=60.0).suffix(" pt"));
+            });
+            label(ui, &lang.t("tool.eraser_targets"));
+            let t = &mut v.erase;
+            ui.checkbox(&mut t.drawings, Text::Label.rich(lang.t("tool.eraser_drawings")));
+            ui.checkbox(&mut t.highlights, Text::Label.rich(lang.t("tool.eraser_highlights")));
+            ui.checkbox(&mut t.added, Text::Label.rich(lang.t("tool.eraser_added")));
+            ui.checkbox(&mut t.pdf_text, Text::Label.rich(lang.t("tool.eraser_pdf_text")));
+            if t.pdf_text {
+                ui.label(Text::Caption.rich(lang.t("tool.eraser_pdf_text_help")).color(tk::TEXT_MUTED));
             }
         }
         Tool::Select | Tool::EditContent => {}

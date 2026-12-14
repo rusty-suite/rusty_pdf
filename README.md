@@ -13,7 +13,12 @@ Fait partie de la **Rusty Suite**.
   gras, italique, couleur, alignement), d'images (JPEG gardés compressés), de rectangles,
   d'ellipses, de traits, de surlignage, de masquage blanc (pour corriger un texte :
   masquer puis écrire par-dessus) et de tracés à main levée (signature). Chaque élément se
-  sélectionne, se déplace, se redimensionne, se duplique, passe devant ou derrière.
+  sélectionne, se déplace, se redimensionne, se duplique, passe devant ou derrière ; sa
+  couleur, son épaisseur et sa forme (rectangle ou ellipse) se changent après coup.
+- **Gomme** : efface réellement, comme une vraie gomme de taille réglable, ce qui est
+  choisi parmi les dessins (crayon, traits, formes, masquages), les surlignages, les textes
+  et images ajoutés et le texte d'origine du PDF. Un trait de crayon est coupé là où passe
+  la gomme, un surlignage est coupé en deux ; un seul Ctrl+Z rétablit tout le passage.
   Annuler / rétablir sans limite pratique (Ctrl+Z, Ctrl+Y).
 - **Modification du contenu d'origine** (outil « Modifier le contenu ») : un clic sur un texte
   du PDF le rend modifiable sur place (ligne entière, police proche, même taille et couleur),
