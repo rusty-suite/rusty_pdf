@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "rusty_pdf"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "candle-core",
  "candle-transformers",
