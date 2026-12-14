@@ -329,3 +329,28 @@ fn page_text_selects_words_and_lines() {
     assert_eq!(crate::textsel::text(&chars, 0, end), "Bonjour le monde\nDeuxième ligne\n1 / 1");
     assert_eq!(crate::textsel::rects(&chars, 0, end).len(), 3);
 }
+
+/// Fichier réel donné par `RUSTY_PDF_CLOSE_FILE` (copie) : lectures du mode édition puis
+/// fermeture du document, comme dans l'interface. `cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn real_file_edit_then_close() {
+    let Ok(path) = std::env::var("RUSTY_PDF_CLOSE_FILE") else { return };
+    let (e, dir) = engine();
+    let copy = dir.path().join("copie.pdf");
+    std::fs::copy(&path, &copy).unwrap();
+    let info = wait(e.open_file(&copy, None)).unwrap();
+    for i in 0..info.pages.len() as u16 {
+        let items = wait(e.content(info.id, i)).unwrap();
+        eprintln!("page {i}: {} objets", items.len());
+        let hidden: Vec<u32> = items.iter().take(3).flat_map(|it| it.objects.clone()).collect();
+        let _ = wait(e.render(info.id, i, 800, Rotation::R0, hidden));
+        let _ = wait(e.page_text(info.id, i));
+    }
+    e.close(info.id);
+    // Demandes arrivées après la fermeture (images de fond, lectures en attente).
+    let _ = wait(e.content(info.id, 0));
+    let _ = wait(e.render(info.id, 0, 800, Rotation::R0, vec![1]));
+    let _ = wait(e.page_text(info.id, 0));
+    eprintln!("fin sans plantage");
+}

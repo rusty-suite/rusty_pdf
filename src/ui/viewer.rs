@@ -1006,7 +1006,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     // un glisser sélectionne le texte au lieu de rien faire.
     if tool == Tool::Select && resp.hovered() && app.viewer.drag.is_none() {
         let on_overlay = hit_test(&app.doc.as_ref().unwrap().project.pages[i], p, 3.0 / geom.scale).is_some();
-        if !on_overlay && text_select::over_text(app, i, geom, pos) {
+        if text_select::over_handle(app, i, geom, pos) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if !on_overlay && text_select::over_text(app, i, geom, pos) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
     }
@@ -1087,7 +1089,8 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                     // Sur du texte d'origine : début d'une sélection de texte (le glisser
                     // part du point pressé, pas de celui où il a été reconnu).
                     let origin = ui.input(|inp| inp.pointer.press_origin()).unwrap_or(pos);
-                    if !text_select::begin(app, i, geom, origin) {
+                    // Poignée de la sélection : on ajuste ce bout au lieu de recommencer.
+                    if !text_select::begin_handle(app, i, geom, origin) && !text_select::begin(app, i, geom, origin) {
                         text_select::clear(app);
                     }
                 }
@@ -1155,8 +1158,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
                 let already = hit.is_some() && hit.map(|oi| (i, oi)) == app.viewer.selected;
                 let is_text = hit.map(|oi| matches!(doc.project.pages[i].overlays[oi], Overlay::Text { .. })).unwrap_or(false);
                 app.viewer.select(hit.map(|oi| (i, oi)));
-                // Texte d'origine : un double-clic choisit le mot, un clic retire la sélection.
-                if hit.is_some() || !resp.double_clicked() || !text_select::select_word(app, i, geom, pos) {
+                // Texte d'origine : un double-clic choisit le mot, un clic retire la sélection
+                // (sauf un simple clic sur l'une de ses poignées).
+                let on_sel_handle = hit.is_none() && !resp.double_clicked() && text_select::over_handle(app, i, geom, pos);
+                if !on_sel_handle && (hit.is_some() || !resp.double_clicked() || !text_select::select_word(app, i, geom, pos)) {
                     text_select::clear(app);
                 }
                 // Double-clic, ou clic sur une zone de texte déjà sélectionnée : saisie.

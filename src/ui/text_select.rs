@@ -23,6 +23,10 @@ use std::sync::Arc;
 /// laisser lire la page.
 const HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(30, 90, 170, 80);
 
+/// Poignées de la sélection : rayon de la pastille et zone de prise (pixels écran).
+const KNOB_RADIUS: f32 = 5.5;
+const GRAB_RADIUS: f32 = 11.0;
+
 /// Page d'un fichier PDF, désignée comme le moteur la connaît.
 type PageKey = (SourceId, u16);
 
@@ -149,6 +153,62 @@ pub fn select_word(app: &mut App, page: usize, geom: PageGeom, pos: egui::Pos2) 
     true
 }
 
+/// Poignée de début ou de fin de la sélection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Handle {
+    /// Barre verticale (écran) le long du premier ou du dernier caractère.
+    pub top: egui::Pos2,
+    pub bottom: egui::Pos2,
+    /// Pastille : au-dessus de la barre de début, au-dessous de celle de fin.
+    pub knob: egui::Pos2,
+    /// `true` : poignée du début de la sélection.
+    pub start: bool,
+}
+
+impl Handle {
+    /// Le point écran `pos` prend cette poignée (pastille ou barre).
+    fn grabs(&self, pos: egui::Pos2) -> bool {
+        pos.distance(self.knob) <= GRAB_RADIUS || ((pos.x - self.top.x).abs() <= GRAB_RADIUS * 0.6 && pos.y >= self.top.y - 2.0 && pos.y <= self.bottom.y + 2.0)
+    }
+}
+
+/// Poignées de la sélection affichée sur `page` (début, fin), une fois le texte lu.
+pub fn handles(app: &App, page: usize, geom: PageGeom) -> Option<[Handle; 2]> {
+    let (s, _, rects) = selected(app)?;
+    if s.page != page {
+        return None;
+    }
+    let (first, last) = (screen_rect(geom, *rects.first()?), screen_rect(geom, *rects.last()?));
+    let start = Handle { top: first.left_top(), bottom: first.left_bottom(), knob: first.left_top() - Vec2::new(0.0, KNOB_RADIUS), start: true };
+    let end = Handle { top: last.right_top(), bottom: last.right_bottom(), knob: last.right_bottom() + Vec2::new(0.0, KNOB_RADIUS), start: false };
+    Some([start, end])
+}
+
+/// Pointeur sur une poignée de la sélection (curseur de redimensionnement).
+pub fn over_handle(app: &App, page: usize, geom: PageGeom, pos: egui::Pos2) -> bool {
+    handles(app, page, geom).is_some_and(|h| h.iter().any(|h| h.grabs(pos)))
+}
+
+/// Début d'un glisser sur une poignée : l'autre bout de la sélection reste fixe et le
+/// bout saisi suit le pointeur (voir `drag`).
+pub fn begin_handle(app: &mut App, page: usize, geom: PageGeom, pos: egui::Pos2) -> bool {
+    let Some(h) = handles(app, page, geom).and_then(|h| h.into_iter().find(|h| h.grabs(pos))) else { return false };
+    let Some(s) = app.viewer.text.sel else { return false };
+    let (lo, hi) = textsel::ordered(s.anchor, s.end);
+    let (anchor, end) = if h.start { (hi, lo) } else { (lo, hi) };
+    app.viewer.text.sel = Some(Selection { page, anchor, end, dragging: true });
+    true
+}
+
+/// Dessin des deux poignées : barre fine et pastille, couleur d'accent.
+fn paint_handles(ui: &egui::Ui, hs: &[Handle; 2]) {
+    let color = tk::ACCENT_RUST;
+    for h in hs {
+        ui.painter().line_segment([h.top, h.bottom], egui::Stroke::new(2.0, color));
+        ui.painter().circle(h.knob, KNOB_RADIUS, color, egui::Stroke::new(1.5, Color32::WHITE));
+    }
+}
+
 pub fn clear(app: &mut App) {
     app.viewer.text.sel = None;
 }
@@ -182,6 +242,10 @@ pub fn paint(app: &mut App, ui: &egui::Ui, page: usize, geom: PageGeom) {
     for r in &rects {
         ui.painter().rect_filled(screen_rect(geom, *r), 1.0, HIGHLIGHT);
     }
+    // Poignées : visibles aussi pendant le glisser, pour voir le bout qui bouge.
+    if let Some(hs) = handles(app, page, geom) {
+        paint_handles(ui, &hs);
+    }
     if s.dragging {
         return;
     }
@@ -189,7 +253,8 @@ pub fn paint(app: &mut App, ui: &egui::Ui, page: usize, geom: PageGeom) {
     let b = screen_rect(geom, bounds);
     let ctx = ui.ctx().clone();
     // Au-dessus de la sélection (la bulle de résultat se place dessous).
-    let pos = b.left_top() - Vec2::new(0.0, 6.0);
+    // Assez haut pour laisser voir la pastille de la poignée de début.
+    let pos = b.left_top() - Vec2::new(0.0, 2.0 * KNOB_RADIUS + 6.0);
     let lang = app.lang.clone();
     let mut menu = translate::Menu::load(app, true);
     let (mut task, mut copy_clicked) = (None, false);

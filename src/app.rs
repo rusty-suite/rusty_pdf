@@ -344,6 +344,9 @@ pub struct App {
     /// Le logo tourne pour une opération longue (ouverture, enregistrement).
     working: bool,
     allow_close: bool,
+    /// Dernière fermeture d'un document : une demande de fermeture du programme qui la
+    /// suit de près vient du même geste (double clic, Alt+F4 répété) et est ignorée.
+    doc_closed_at: Option<std::time::Instant>,
     last_title: String,
     parent: Option<ParentWindow>,
     /// Copies de récupération trouvées au lancement, proposées à l'utilisateur.
@@ -420,6 +423,7 @@ impl App {
             saving: None,
             working: false,
             allow_close: false,
+            doc_closed_at: None,
             last_title: String::new(),
             parent: None,
             recovery: vec![],
@@ -663,6 +667,7 @@ impl App {
     /// Ferme le document de l'onglet actif (sans question), libère ses sources et affiche
     /// l'onglet voisin.
     pub fn close_document(&mut self) {
+        self.doc_closed_at = Some(std::time::Instant::now());
         if let Some(doc) = self.doc.take() {
             // Fermer est un choix explicite (enregistré, ou « Ne pas enregistrer ») : plus
             // rien à récupérer.
@@ -860,6 +865,27 @@ impl App {
     }
 
     /// Fermer le document : question si des modifications ne sont pas enregistrées.
+    /// Bouton de fermeture de la fenêtre (ou Alt+F4) : avec un document ouvert (ou en
+    /// cours d'ouverture, ou une question en attente), il ne ferme que ce document
+    /// (question s'il a des modifications) et le programme reste ouvert, même pour le
+    /// dernier document. Sans document, il ferme le programme, sauf juste après la
+    /// fermeture d'un document (même geste répété). Chaque décision est notée au journal.
+    fn window_close_requested(&mut self, ctx: &egui::Context) {
+        let recent = self.doc_closed_at.is_some_and(|t| t.elapsed() < CLOSE_GRACE);
+        let busy = self.has_open_document() || !self.opening.is_empty() || self.confirm.is_some() || self.is_saving();
+        if !busy && !recent {
+            log::info!("Fenêtre fermée sans document ouvert : fin du programme");
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if self.confirm.is_some() || !self.has_open_document() {
+            log::info!("Fermeture de la fenêtre ignorée (question en attente, ouverture, enregistrement ou document tout juste fermé)");
+            return;
+        }
+        log::info!("Fermeture de la fenêtre : le document affiché est fermé, le programme reste ouvert");
+        self.request_close_document();
+    }
+
     pub fn request_close_document(&mut self) {
         if self.doc.as_ref().map(|d| d.dirty).unwrap_or(false) {
             self.confirm = Some(Confirm::Unsaved(AfterSave::Close));
@@ -1274,6 +1300,10 @@ fn spawn_signature_check() -> mpsc::Receiver<ui_kit::SignatureBadge> {
     rx
 }
 
+/// Délai pendant lequel une nouvelle demande de fermeture de la fenêtre, après la
+/// fermeture d'un document, est considérée comme le même geste.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+
 impl eframe::App for App {
     /// Fermeture normale : un document sans modification en attente n'a plus de copie
     /// à garder. Avec des modifications (fermeture forcée, mise à jour), la copie reste et
@@ -1290,6 +1320,11 @@ impl eframe::App for App {
             self.parent = Some(ParentWindow { window: w.as_raw(), display: d.as_raw() });
         }
         let now = ctx.input(|i| i.time);
+        // Fermeture de la fenêtre, décidée avant tout autre traitement de l'image (un
+        // enregistrement ou une ouverture qui se termine ne doit pas changer la réponse).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            self.window_close_requested(ctx);
+        }
         self.zones.begin_frame(ctx);
         self.key_help.begin_frame(ctx);
         if let Some(sig) = self.signature_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -1300,15 +1335,6 @@ impl eframe::App for App {
         self.poll_work(ctx, now);
         self.shortcuts(ctx);
 
-        // Bouton de fermeture de la fenêtre (ou Alt+F4) : avec un document ouvert, il ne
-        // ferme que ce document (question s'il a des modifications) et le programme reste
-        // ouvert, même pour le dernier document. Sans document, il ferme le programme.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.has_open_document() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.confirm.is_none() {
-                self.request_close_document();
-            }
-        }
 
         // Fichiers déposés sur la fenêtre (hors zones de dépôt propres aux écrans).
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
