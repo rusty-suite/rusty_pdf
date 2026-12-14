@@ -8,6 +8,15 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.16.2] - 2026-12-14
+
+### Corrigé
+- Le programme ne lance plus PowerShell ni `tasklist`, deux lancements qui faisaient réagir les antivirus. Sous Windows, la signature numérique est lue par l'API du système (kit v0.24.1, WinVerifyTrust), à l'ouverture et avant chaque mise à jour, et la recherche des copies de récupération vérifie si une fenêtre est encore ouverte par l'API, elle aussi.
+
+### Modifié
+- Kit Rusty Suite mis à jour en v0.24.1 (il était en v0.14.0).
+
+
 ## [0.16.1] - 2026-12-13
 
 ### Corrigé

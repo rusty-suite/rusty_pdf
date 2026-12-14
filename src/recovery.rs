@@ -100,18 +100,24 @@ pub fn list_orphans(work_dir: &Path) -> Vec<Entry> {
     list(work_dir).into_iter().filter(|e| e.pid == 0 || e.pid == me || !process_alive(e.pid)).collect()
 }
 
-/// true si le processus `pid` tourne encore.
+/// true si le processus `pid` tourne encore. Windows : lecture directe par l'API (aucun
+/// programme lancé : l'ancien appel à `tasklist` faisait réagir les antivirus).
 pub fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
-            .unwrap_or(false)
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        // SAFETY : poignée ouverte puis fermée ici ; aucune autre ressource.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h == 0 {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code) != 0;
+            CloseHandle(h);
+            ok && code == STILL_ACTIVE as u32
+        }
     }
     #[cfg(not(windows))]
     {
