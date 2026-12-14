@@ -67,7 +67,8 @@ pub mod icons {
     pub const ELLIPSE: &str = ph::CIRCLE;
     pub const LINE: &str = ph::LINE_SEGMENT;
     pub const HIGHLIGHT: &str = ph::HIGHLIGHTER_CIRCLE;
-    pub const WHITEOUT: &str = ph::ERASER;
+    pub const WHITEOUT: &str = ph::PAINT_ROLLER;
+    pub const ERASER: &str = ph::ERASER;
     pub const INK: &str = ph::SIGNATURE;
     pub const DUPLICATE: &str = ph::COPY;
     pub const INSERT: &str = ph::FILE_ARROW_UP;
