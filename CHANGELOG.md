@@ -14,6 +14,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ### Modifié
 - L'outil « Masquer » (peinture blanche par-dessus) a une nouvelle icône, et son stylo s'appelle « Stylo blanc » pour ne pas le confondre avec la gomme.
+- Le bouton « Fermer le document » a sa propre icône (document barré) et n'est plus dans le coin droit de la barre, juste sous la croix de la fenêtre qui quitte le programme.
 
 ## [0.17.0] - 2026-12-14
 
