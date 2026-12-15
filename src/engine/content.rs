@@ -79,7 +79,7 @@ fn walk_form(form: &PdfPageXObjectFormObject, to_page: Matrix, depth: usize, nex
 }
 
 /// Rectangle `r` (espace du parent) ramené dans l'espace de la page par `m`.
-fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
+pub(super) fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
     let corners = [(r.left().value, r.bottom().value), (r.right().value, r.bottom().value), (r.left().value, r.top().value), (r.right().value, r.top().value)].map(|(x, y)| m.apply(x, y));
     let (l, rt) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (x, _)| (a.min(*x), b.max(*x)));
     let (bt, t) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, y)| (a.min(*y), b.max(*y)));
@@ -87,7 +87,7 @@ fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
 }
 
 /// Agrandissement d'une matrice (taille de police dans un formulaire réduit ou agrandi).
-fn scale_of(m: Matrix) -> f32 {
+pub(super) fn scale_of(m: Matrix) -> f32 {
     (m.a * m.d - m.b * m.c).abs().sqrt().max(0.01)
 }
 
@@ -128,6 +128,11 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
         let Ok(bounds) = object.bounds().map(|q| q.to_rect()) else { return };
         let bounds = to_page_rect(&bounds, to_page);
         if let Some(t) = object.as_text_object() {
+            // Texte invisible (couche de texte d'une page numérisée) : rien à voir ni à
+            // modifier ici ; la conversion en texte modifiable passe par `ocr_edit`.
+            if super::ocr_layer::is_invisible(t) {
+                return;
+            }
             let text = t.text();
             // Espaces seuls : rien à modifier. Texte vide : glyphes sans correspondance
             // Unicode (police sans table ToUnicode, fréquent dans les rapports générés) ; le

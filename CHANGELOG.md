@@ -8,6 +8,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.18.0] - 2026-12-15
+
+### Ajouté
+- Outil « Gomme » : efface réellement ce qu'il touche, avec une taille réglable et un rond qui montre sa trace. On choisit ce qu'il efface : dessins (crayon, traits, formes, masquages), surlignages, textes et images ajoutés, texte d'origine du PDF (décoché par défaut). Un trait de crayon est coupé là où passe la gomme (les morceaux restent des éléments séparés), un surlignage est coupé en deux, une forme, un trait ou un texte ajouté touchés disparaissent. Un seul Ctrl+Z rétablit tout un passage.
+- Rectangle ou ellipse : la forme d'un élément dessiné se change après coup dans le panneau des propriétés.
+- PDF numérisés : le texte des pages qui ne sont qu'une image est reconnu à l'ouverture (OCR intégré à Windows, aucun programme lancé) et posé de façon invisible sur les mots. Il se sélectionne, se copie, se cherche et se traduit, sans que la page change d'apparence. Réglage « Reconnaître le texte des PDF numérisés » dans les paramètres (activé par défaut).
+- Mode « Modifier le contenu » sur un document numérisé : après un avertissement (la mise en forme peut changer), chaque ligne devient un texte modifiable posé sur une pièce de la couleur du papier ; logos, signatures et tampons restent dans l'image.
+- Outil « Injections de prompt » (bouclier, jamais lancé de lui-même) : cherche les textes écrits pour une IA plutôt que pour le lecteur, en quatre langues, y compris cachés (blanc, minuscule, invisible, hors de la page, très pâle dans une image, propriétés, annotations, signets), avec une gravité et un bouton « Voir » pour chaque trouvaille.
+
+### Modifié
+- L'outil « Masquer » (peinture blanche par-dessus) a une nouvelle icône, et son stylo s'appelle « Stylo blanc » pour ne pas le confondre avec la gomme.
+- Le bouton « Fermer le document » a sa propre icône (document barré) et n'est plus dans le coin droit de la barre, juste sous la croix de la fenêtre qui quitte le programme.
+
 ## [0.17.0] - 2026-12-14
 
 ### Ajouté

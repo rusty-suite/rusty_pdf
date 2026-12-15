@@ -29,6 +29,8 @@ pub enum Tool {
     Highlight,
     Whiteout,
     Ink,
+    /// Gomme : efface réellement les éléments touchés, selon les familles cochées (`erase`).
+    Eraser,
 }
 
 /// Forme de l'outil « Masquer » (gomme).
@@ -76,7 +78,7 @@ pub enum ThumbAction {
 }
 
 /// Outils : (outil, icône, clé de langue).
-pub const TOOLS: [(Tool, &str, &str); 10] = [
+pub const TOOLS: [(Tool, &str, &str); 11] = [
     (Tool::Select, icons::SELECT, "tool.select"),
     (Tool::EditContent, icons::CONTENT_EDIT, "tool.content"),
     (Tool::Text, icons::TEXT, "tool.text"),
@@ -87,6 +89,7 @@ pub const TOOLS: [(Tool, &str, &str); 10] = [
     (Tool::Highlight, icons::HIGHLIGHT, "tool.highlight"),
     (Tool::Whiteout, icons::WHITEOUT, "tool.whiteout"),
     (Tool::Ink, icons::INK, "tool.ink"),
+    (Tool::Eraser, icons::ERASER, "tool.eraser"),
 ];
 
 /// Échelle « 100 % » : 1 point PDF = 1/72 de pouce, affiché à 96 points écran par pouce.
@@ -123,6 +126,13 @@ enum Drag {
         page: usize,
         handle: Handle,
         orig: Rect,
+    },
+    /// Gomme : dernier point du pinceau ; `recorded` : étape d'annulation déjà créée (une
+    /// seule par passage, et seulement si quelque chose a été effacé).
+    Erase {
+        page: usize,
+        last: (f32, f32),
+        recorded: bool,
     },
 }
 
@@ -169,9 +179,11 @@ pub struct ViewerState {
     pub size_estimates: super::props::SizeEstimates,
     /// Contenu d'origine des pages (outil « Modifier le contenu »).
     pub content: super::content_edit::ContentState,
-    /// Forme de la gomme et épaisseur du stylo effaceur.
+    /// Forme du masquage et épaisseur du stylo effaceur (blanc) et de la gomme.
     pub whiteout: WhiteoutMode,
     pub eraser_width: f32,
+    /// Ce que la gomme efface (dessins, surlignages, textes et images ajoutés, texte du PDF).
+    pub erase: crate::erase::Targets,
     /// Miniature en cours de glisser (réorganisation des pages).
     thumb_drag: Option<usize>,
     /// Texte d'origine sélectionné (copie, traduction ; le document n'est pas modifié).
@@ -206,6 +218,7 @@ impl Default for ViewerState {
             content: Default::default(),
             whiteout: WhiteoutMode::default(),
             eraser_width: ERASER_WIDTH,
+            erase: Default::default(),
             thumb_drag: None,
             text: Default::default(),
         }
@@ -448,6 +461,13 @@ fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
             if ui_kit::icon_button(ui, ui_kit::icons::phosphor::PLUS, &app.lang.t("tabs.new")).clicked() {
                 add = true;
             }
+            // Reconnaissance du texte des pages numérisées en cours.
+            if let Some((done, total)) = app.ocr.progress() {
+                ui.add_space(tk::SPACE_3);
+                ui.spinner();
+                let text = app.lang.tf("ocr.progress", &[("done", &done.to_string()), ("total", &total.to_string())]);
+                ui.label(Text::Label.rich(text).color(tk::TEXT_SECONDARY));
+            }
         });
     });
     if let Some(i) = show {
@@ -480,6 +500,10 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
             if toggle_icon(ui, app.viewer.tool == tool, icon, &l.t(key)).clicked() {
                 // « Modifier le contenu » est un mode : un second clic sur son bouton le quitte.
                 let next = if tool == Tool::EditContent && app.viewer.tool == Tool::EditContent { Tool::Select } else { tool };
+                // Document numérisé : la conversion en texte modifiable est d'abord confirmée.
+                if next == Tool::EditContent && super::ocr::ask_before_edit(app) {
+                    continue;
+                }
                 set_tool(app, next);
             }
         }
@@ -532,6 +556,11 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
                 app.viewer.hit = (app.viewer.hit + 1) % n;
                 app.viewer.scroll_to = Some(app.viewer.hits[app.viewer.hit].page);
             }
+        }
+        ui.separator();
+        // Injections de prompt : analyse seulement sur ce clic, jamais d'elle-même.
+        if ui_kit::icon_button(ui, icons::INJECTION, &l.t("injection.button")).clicked() {
+            super::injection::start(app);
         }
     });
 }
@@ -1064,6 +1093,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
         }
         return;
     }
+    if tool == Tool::Eraser {
+        eraser_input(app, ui, &resp, i, geom, p, pos);
+        return;
+    }
     let brush = tool == Tool::Whiteout && app.viewer.whiteout == WhiteoutMode::Brush;
 
     if resp.drag_started() {
@@ -1205,6 +1238,78 @@ fn interact(app: &mut App, ui: &mut egui::Ui, i: usize, geom: PageGeom) {
     }
 }
 
+/// Outil « Gomme » : aperçu du pinceau, puis effacement à chaque déplacement (clic seul :
+/// une touche). Un passage complet s'annule d'un seul Ctrl+Z.
+#[allow(clippy::too_many_arguments)]
+fn eraser_input(app: &mut App, ui: &egui::Ui, resp: &egui::Response, i: usize, geom: PageGeom, p: (f32, f32), pos: Pos2) {
+    let radius = app.viewer.eraser_width / 2.0;
+    if resp.hovered() || matches!(app.viewer.drag, Some(Drag::Erase { page, .. }) if page == i) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        ui.painter().circle_stroke(pos, radius * geom.scale, egui::Stroke::new(1.5, tk::ACCENT_RUST));
+    }
+    let start = resp.drag_started() || (resp.clicked() && app.viewer.drag.is_none());
+    if start {
+        app.viewer.current = i;
+        // Les index des éléments vont changer : plus de sélection.
+        app.viewer.select(None);
+        app.viewer.drag = Some(Drag::Erase { page: i, last: p, recorded: false });
+    }
+    let segment = match app.viewer.drag.as_mut() {
+        Some(Drag::Erase { page, last, .. }) if *page == i && (start || resp.dragged()) => {
+            let from = *last;
+            *last = p;
+            Some(from)
+        }
+        _ => None,
+    };
+    if let Some(from) = segment {
+        erase_pass(app, i, from, p, radius);
+    }
+    if resp.drag_stopped() || (resp.clicked() && !resp.dragged()) {
+        if matches!(app.viewer.drag, Some(Drag::Erase { .. })) {
+            app.viewer.drag = None;
+        }
+    }
+}
+
+/// Un passage de la gomme de `from` à `to` sur la page `i`.
+fn erase_pass(app: &mut App, i: usize, from: (f32, f32), to: (f32, f32), radius: f32) {
+    let targets = app.viewer.erase;
+    // Texte d'origine : lignes touchées le long du passage (centre et bords du pinceau).
+    let hidden = if targets.pdf_text {
+        let len = (to.0 - from.0).hypot(to.1 - from.1);
+        let n = (len / radius.max(1.0)).ceil().max(1.0) as usize;
+        let mut pts = Vec::new();
+        for k in 0..=n {
+            let t = k as f32 / n as f32;
+            let c = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            pts.extend([c, (c.0 - radius, c.1), (c.0 + radius, c.1), (c.0, c.1 - radius), (c.0, c.1 + radius)]);
+        }
+        super::content_edit::text_objects_at(app, i, &pts)
+    } else {
+        vec![]
+    };
+    let doc = app.doc.as_mut().unwrap();
+    let mut overlays = doc.project.pages[i].overlays.clone();
+    let changed = crate::erase::erase(&mut overlays, from, to, radius, targets);
+    if !changed && hidden.is_empty() {
+        return;
+    }
+    // Étape d'annulation créée au premier effacement réel du passage (état d'avant).
+    if let Some(Drag::Erase { recorded, .. }) = app.viewer.drag.as_mut() {
+        if !*recorded {
+            doc.edit();
+            *recorded = true;
+        }
+    }
+    let page = &mut doc.project.pages[i];
+    if changed {
+        page.overlays = overlays;
+    }
+    page.hidden.extend(hidden);
+    doc.dirty = true;
+}
+
 /// Crée l'élément dessiné (ou posé d'un clic).
 fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
     let default_compression = app.settings.image_compression;
@@ -1256,7 +1361,7 @@ fn finish_drag(app: &mut App, i: usize, drag: Drag, page_size: (f32, f32)) {
             }
         }
         // Déplacement / redimensionnement : déjà appliqués pendant le glisser.
-        Drag::Move { .. } | Drag::Resize { .. } => None,
+        Drag::Move { .. } | Drag::Resize { .. } | Drag::Erase { .. } => None,
     };
     let Some(overlay) = overlay else { return };
     let is_text = matches!(overlay, Overlay::Text { .. });

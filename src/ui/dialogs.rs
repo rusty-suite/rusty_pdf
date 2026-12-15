@@ -154,6 +154,26 @@ fn confirm(app: &mut App, ctx: &egui::Context) {
                 },
             );
         }
+        Confirm::ScannedEdit => {
+            ui_kit::dialog(
+                ctx,
+                "scanned_edit",
+                ui_kit::icons::WARNING,
+                &lang.t("ocr.edit_title"),
+                &mut open,
+                |ui| {
+                    ui.label(Text::Body.rich(lang.t("ocr.edit_text")).color(tk::TEXT_SECONDARY));
+                },
+                |ui| {
+                    if ui_kit::button(ui, &lang.t("ocr.edit_accept"), ButtonKind::Primary).clicked() {
+                        choice = 1;
+                    }
+                    if ui_kit::button(ui, &lang.t("dialog.cancel"), ButtonKind::Quiet).clicked() {
+                        choice = 3;
+                    }
+                },
+            );
+        }
         Confirm::Dropped(files) => {
             let n = files.len();
             ui_kit::dialog(
@@ -201,6 +221,7 @@ fn confirm(app: &mut App, ctx: &egui::Context) {
             }
         }
         (Confirm::Dropped(files), 2) => app.request_open(files),
+        (Confirm::ScannedEdit, 1) => crate::ui::ocr::accept_conversion(app),
         _ => {}
     }
 }

@@ -18,6 +18,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let mut open = true;
     let mut check_updates = app.settings.common.check_updates;
     let (mut autosave, mut interval) = (app.settings.autosave, app.settings.autosave_interval);
+    let mut ocr_auto = app.settings.ocr_auto;
+    let ocr_help = lang_help_ocr(&app.lang, crate::ocr::available());
     let lang = app.lang.clone();
     let (checking, mut check_now) = (app.checking_update(), false);
     let office = crate::convert::office::find_soffice();
@@ -54,6 +56,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui.add(egui::DragValue::new(&mut interval).range(crate::recovery::INTERVAL_RANGE).suffix(" s"));
                     });
                 }
+                ui_kit::setting_row(ui, &lang.t("settings.ocr_auto"), Some(&ocr_help), |ui| {
+                    let text = lang.t(if ocr_auto { "settings.on" } else { "settings.off" });
+                    ui_kit::slider2(ui, &mut ocr_auto, &text);
+                });
                 ui.separator();
                 // Intégration à l'explorateur de fichiers.
                 ui.label(Text::Heading.rich(lang.t("explorer.title")).color(tk::TEXT_PRIMARY));
@@ -154,6 +160,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if (autosave, interval) != (app.settings.autosave, app.settings.autosave_interval) {
         app.settings.autosave = autosave;
         app.settings.autosave_interval = interval;
+        app.save_settings();
+    }
+    if ocr_auto != app.settings.ocr_auto {
+        app.settings.ocr_auto = ocr_auto;
         app.save_settings();
     }
     if let Some(a) = translate_action {
@@ -288,5 +298,14 @@ fn import_fonts(app: &mut App, ctx: &egui::Context) {
 ",
             ),
         );
+    }
+}
+
+/// Aide du réglage de reconnaissance : signale quand l'OCR n'est pas disponible ici.
+fn lang_help_ocr(lang: &crate::lang::Lang, available: bool) -> String {
+    if available {
+        lang.t("settings.ocr_auto_help")
+    } else {
+        format!("{} {}", lang.t("settings.ocr_auto_help"), lang.t("ocr.unavailable_text"))
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rusty_pdf"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty PDF : lire, modifier, organiser, fusionner, convertir et imprimer des PDF"
@@ -62,6 +62,9 @@ windows-sys = { version = "0.52", features = [
     # Processus encore ouvert ? (copies de récupération), sans lancer tasklist
     "Win32_System_Threading",
 ] }
+
+# Reconnaissance de texte (PDF numérisés, texte des images) : OCR intégré à Windows (WinRT)
+windows = { version = "0.58", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
