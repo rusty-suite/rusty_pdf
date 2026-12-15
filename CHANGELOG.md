@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.18.0] - 2026-12-15
+
 ### Ajouté
 - Outil « Gomme » : efface réellement ce qu'il touche, avec une taille réglable et un rond qui montre sa trace. On choisit ce qu'il efface : dessins (crayon, traits, formes, masquages), surlignages, textes et images ajoutés, texte d'origine du PDF (décoché par défaut). Un trait de crayon est coupé là où passe la gomme (les morceaux restent des éléments séparés), un surlignage est coupé en deux, une forme, un trait ou un texte ajouté touchés disparaissent. Un seul Ctrl+Z rétablit tout un passage.
 - Rectangle ou ellipse : la forme d'un élément dessiné se change après coup dans le panneau des propriétés.
