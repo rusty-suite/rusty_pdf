@@ -7,6 +7,7 @@
 mod compose;
 mod content;
 mod draw;
+mod injection_scan;
 mod library;
 mod ocr_layer;
 mod text;
@@ -14,6 +15,7 @@ mod text;
 pub use compose::{stamp_preview, write_atomic};
 pub use content::{ContentItem, ContentKind};
 pub use library::BUILD as PDFIUM_BUILD;
+pub use injection_scan::{Collected, ImageRef};
 pub use ocr_layer::PageScan;
 pub use text::TextChar;
 
@@ -90,6 +92,9 @@ enum Job {
     ScanPage { src: SourceId, index: u16, reply: Sender<Result<PageScan, EngineError>> },
     /// Couche de texte invisible (mots reconnus) posée sur la page : numéros des objets ajoutés.
     AddTextLayer { src: SourceId, index: u16, lines: Vec<crate::ocr::Line>, reply: Sender<Result<Vec<u32>, EngineError>> },
+    /// Textes du document (pages, propriétés, annotations, signets) et images, pour
+    /// l'analyse des injections de prompt (lecture seule).
+    CollectText { src: SourceId, reply: Sender<Result<Collected, EngineError>> },
     /// Page remise en page à un autre format, texte réadapté : octets PDF.
     Reflow { src: SourceId, index: u16, size: (f32, f32), reply: Sender<Result<Vec<u8>, EngineError>> },
     /// Tests : PDF dont la page 1 ne contient qu'un formulaire (XObject) reprenant la
@@ -200,6 +205,11 @@ impl Engine {
         self.send(|reply| Job::AddTextLayer { src, index, lines, reply })
     }
 
+    /// Textes et images d'un fichier, pour l'analyse des injections de prompt.
+    pub fn collect_text(&self, src: SourceId) -> Reply<Collected> {
+        self.send(|reply| Job::CollectText { src, reply })
+    }
+
     /// Image d'origine (PNG) de l'objet `object` de la page.
     pub fn content_image(&self, src: SourceId, index: u16, object: u32) -> Reply<Vec<u8>> {
         self.send(|reply| Job::ContentImage { src, index, object, reply })
@@ -240,6 +250,7 @@ fn fail_all(rx: Receiver<Job>, e: String) {
             Job::Content { reply, .. } => drop(reply.send(f(&e))),
             Job::ContentImage { reply, .. } => drop(reply.send(f(&e))),
             Job::ScanPage { reply, .. } => drop(reply.send(f(&e))),
+            Job::CollectText { reply, .. } => drop(reply.send(f(&e))),
             Job::AddTextLayer { reply, .. } => drop(reply.send(f(&e))),
             Job::Close(_) => {}
         }
@@ -309,6 +320,10 @@ impl Worker {
             }
             Job::Content { src, index, reply } => {
                 let r = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into())).and_then(|d| content::page_content(d, index).map_err(EngineError::from_pdfium));
+                let _ = reply.send(r);
+            }
+            Job::CollectText { src, reply } => {
+                let r = self.docs.get(&src).ok_or_else(|| EngineError::Failed("document fermé".into())).map(injection_scan::collect);
                 let _ = reply.send(r);
             }
             Job::ScanPage { src, index, reply } => {

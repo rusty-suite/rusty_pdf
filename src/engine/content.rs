@@ -79,7 +79,7 @@ fn walk_form(form: &PdfPageXObjectFormObject, to_page: Matrix, depth: usize, nex
 }
 
 /// Rectangle `r` (espace du parent) ramené dans l'espace de la page par `m`.
-fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
+pub(super) fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
     let corners = [(r.left().value, r.bottom().value), (r.right().value, r.bottom().value), (r.left().value, r.top().value), (r.right().value, r.top().value)].map(|(x, y)| m.apply(x, y));
     let (l, rt) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (x, _)| (a.min(*x), b.max(*x)));
     let (bt, t) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, y)| (a.min(*y), b.max(*y)));
@@ -87,7 +87,7 @@ fn to_page_rect(r: &PdfRect, m: Matrix) -> PdfRect {
 }
 
 /// Agrandissement d'une matrice (taille de police dans un formulaire réduit ou agrandi).
-fn scale_of(m: Matrix) -> f32 {
+pub(super) fn scale_of(m: Matrix) -> f32 {
     (m.a * m.d - m.b * m.c).abs().sqrt().max(0.01)
 }
 

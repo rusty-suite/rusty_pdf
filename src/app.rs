@@ -339,6 +339,8 @@ pub struct App {
     pub translate: ui::translate::TranslateState,
     /// Reconnaissance du texte des pages numérisées (voir `ui::ocr`).
     pub ocr: ui::ocr::OcrState,
+    /// Analyse des injections de prompt, lancée à la demande (voir `ui::injection`).
+    pub injection: ui::injection::InjectionState,
     /// Enregistrements en attente (parties d'une séparation), traités un par un.
     save_queue: Vec<(Project, PathBuf)>,
     /// Bilan de la file : (enregistrés, échecs, total, dossier).
@@ -423,6 +425,7 @@ impl App {
             split: Default::default(),
             translate: Default::default(),
             ocr: Default::default(),
+            injection: Default::default(),
             save_queue: vec![],
             queue_report: (0, 0, 0, None),
             opening: vec![],
@@ -1033,6 +1036,7 @@ impl App {
         ui::viewer::poll(self);
         ui::translate::poll(self, ctx);
         ui::ocr::poll(self, ctx);
+        ui::injection::poll(self, ctx);
         // Logo : tourne pendant une ouverture ou un enregistrement.
         let busy = !self.opening.is_empty() || !self.reflowing.is_empty() || self.saving.is_some();
         if busy && !self.working {
@@ -1403,6 +1407,7 @@ impl eframe::App for App {
         }
 
         ui::dialogs::show(self, ctx);
+        ui::injection::window(self, ctx);
         ui::print::show(self, ctx);
         ui::split::show(self, ctx);
         ui::translate::dialog(self, ctx);

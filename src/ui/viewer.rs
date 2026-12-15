@@ -557,6 +557,11 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
                 app.viewer.scroll_to = Some(app.viewer.hits[app.viewer.hit].page);
             }
         }
+        ui.separator();
+        // Injections de prompt : analyse seulement sur ce clic, jamais d'elle-même.
+        if ui_kit::icon_button(ui, icons::INJECTION, &l.t("injection.button")).clicked() {
+            super::injection::start(app);
+        }
     });
 }
 

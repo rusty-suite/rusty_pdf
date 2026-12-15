@@ -15,6 +15,7 @@ mod engine;
 mod erase;
 mod explorer;
 mod fonts;
+mod injection;
 mod geometry;
 mod keys;
 mod lang;

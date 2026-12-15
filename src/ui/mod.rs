@@ -3,6 +3,7 @@
 pub mod content_edit;
 pub mod convert;
 pub mod dialogs;
+pub mod injection;
 pub mod merge;
 pub mod ocr;
 pub mod page_view;
@@ -72,6 +73,8 @@ pub mod icons {
     pub const ERASER: &str = ph::ERASER;
     /// Fermer le document (différente de la croix de la fenêtre).
     pub const CLOSE_DOCUMENT: &str = ph::FILE_X;
+    /// Analyse des injections de prompt.
+    pub const INJECTION: &str = ph::SHIELD_WARNING;
     pub const INK: &str = ph::SIGNATURE;
     pub const DUPLICATE: &str = ph::COPY;
     pub const INSERT: &str = ph::FILE_ARROW_UP;
