@@ -147,7 +147,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
 
 /// Lit le texte des images : lecture normale, puis contraste renforcé ; les mots qui
 /// n'apparaissent qu'à la seconde lecture sont un texte très pâle (caché à l'œil).
-fn read_images(pngs: Vec<(SourceId, ImageRef, Vec<u8>)>) -> Vec<Sourced> {
+pub(crate) fn read_images(pngs: Vec<(SourceId, ImageRef, Vec<u8>)>) -> Vec<Sourced> {
     let max = ocr::max_dimension();
     let mut out = Vec::new();
     for (src, img, png) in pngs {
@@ -194,6 +194,16 @@ fn finish(app: &mut App, snippets: Vec<Sourced>, images: usize) {
     app.injection.report = Some(Report { findings, images, ocr: ocr::available() });
 }
 
+/// Ligne de la fenêtre de résultat, préparée avant l'affichage.
+struct Row {
+    severity: Severity,
+    place: String,
+    excerpt: String,
+    why: String,
+    page: Option<usize>,
+    rect: Option<[f32; 4]>,
+}
+
 fn severity_color(s: Severity) -> egui::Color32 {
     match s {
         Severity::High => tk::DANGER,
@@ -228,7 +238,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         Stage::Images(ref q, _) => lang.tf("injection.step_images", &[("count", &(q.len() + 1).to_string())]),
         Stage::Ocr(_) => lang.t("injection.step_ocr"),
     });
-    let rows: Vec<(Severity, String, String, String, Option<usize>, Option<[f32; 4]>)> = app
+    let rows: Vec<Row> = app
         .injection
         .report
         .as_ref()
@@ -244,7 +254,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
                         place = format!("{} {} · {place}", lang.t("injection.page"), p + 1);
                     }
                     let why = f.reasons.iter().map(|r| reason_text(app, r)).collect::<Vec<_>>().join(" · ");
-                    (f.severity, place, f.excerpt.clone(), why, *page, s.rect)
+                    Row { severity: f.severity, place, excerpt: f.excerpt.clone(), why, page: *page, rect: s.rect }
                 })
                 .collect()
         })
@@ -280,7 +290,7 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             }
             let max_h = ui.ctx().screen_rect().height() * 0.55;
             egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
-                for (sev, place, excerpt, why, page, rect) in &rows {
+                for Row { severity: sev, place, excerpt, why, page, rect } in &rows {
                     egui::Frame::new().stroke(egui::Stroke::new(1.0, tk::BORDER)).inner_margin(egui::Margin::same(8)).corner_radius(ui_kit::theme::radius(tk::RADIUS_LG)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
