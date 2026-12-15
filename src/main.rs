@@ -19,6 +19,7 @@ mod geometry;
 mod keys;
 mod lang;
 mod model;
+mod ocr;
 mod paper;
 mod print;
 mod recovery;

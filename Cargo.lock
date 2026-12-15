@@ -3686,6 +3686,7 @@ dependencies = [
  "ttf-parser",
  "ureq",
  "walkdir",
+ "windows",
  "windows-sys 0.52.0",
  "winresource",
 ]

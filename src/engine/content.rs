@@ -128,6 +128,11 @@ pub fn page_content(doc: &PdfDocument, index: u16) -> Result<Vec<ContentItem>, P
         let Ok(bounds) = object.bounds().map(|q| q.to_rect()) else { return };
         let bounds = to_page_rect(&bounds, to_page);
         if let Some(t) = object.as_text_object() {
+            // Texte invisible (couche de texte d'une page numérisée) : rien à voir ni à
+            // modifier ici ; la conversion en texte modifiable passe par `ocr_edit`.
+            if super::ocr_layer::is_invisible(t) {
+                return;
+            }
             let text = t.text();
             // Espaces seuls : rien à modifier. Texte vide : glyphes sans correspondance
             // Unicode (police sans table ToUnicode, fréquent dans les rapports générés) ; le
