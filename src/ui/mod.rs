@@ -69,6 +69,8 @@ pub mod icons {
     pub const HIGHLIGHT: &str = ph::HIGHLIGHTER_CIRCLE;
     pub const WHITEOUT: &str = ph::PAINT_ROLLER;
     pub const ERASER: &str = ph::ERASER;
+    /// Fermer le document (différente de la croix de la fenêtre).
+    pub const CLOSE_DOCUMENT: &str = ph::FILE_X;
     pub const INK: &str = ph::SIGNATURE;
     pub const DUPLICATE: &str = ph::COPY;
     pub const INSERT: &str = ph::FILE_ARROW_UP;
@@ -131,9 +133,6 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
     let doc_section = matches!(app.section, Section::Document | Section::Pages);
     // Ordre de droite à gauche (mise en page de la barre du kit).
     if has_doc && doc_section {
-        if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &l.t("toolbar.close")).clicked() {
-            a = ToolbarAction::Close;
-        }
         if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::PRINT, &l.t("toolbar.print")), crate::keys::PRINT).clicked() {
             a = ToolbarAction::Print;
         }
@@ -146,6 +145,12 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
                 a = ToolbarAction::Save;
             }
         });
+        // Fermer le document : icône propre (document barré) et placée loin du coin droit,
+        // pour ne jamais être confondue avec la croix de la fenêtre qui quitte le programme.
+        ui.separator();
+        if ui_kit::icon_button(ui, icons::CLOSE_DOCUMENT, &l.t("toolbar.close")).clicked() {
+            a = ToolbarAction::Close;
+        }
         ui.separator();
     }
     if ui_kit::shortcut_hint(ui_kit::icon_button(ui, icons::NEW, &l.t("toolbar.new")), crate::keys::NEW).clicked() {
