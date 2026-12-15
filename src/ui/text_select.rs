@@ -55,6 +55,12 @@ impl TextSelState {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+
+    /// Texte d'une page changé (couche de texte ajoutée) : relu au prochain passage.
+    pub fn forget_page(&mut self, k: PageKey) {
+        self.cache.remove(&k);
+        self.pending.retain(|(pk, _)| *pk != k);
+    }
 }
 
 /// Page dont le texte se sélectionne : page d'un PDF, sans rotation ni changement de

@@ -63,6 +63,9 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_Threading",
 ] }
 
+# Reconnaissance de texte (PDF numérisés, texte des images) : OCR intégré à Windows (WinRT)
+windows = { version = "0.58", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

@@ -461,6 +461,13 @@ fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
             if ui_kit::icon_button(ui, ui_kit::icons::phosphor::PLUS, &app.lang.t("tabs.new")).clicked() {
                 add = true;
             }
+            // Reconnaissance du texte des pages numérisées en cours.
+            if let Some((done, total)) = app.ocr.progress() {
+                ui.add_space(tk::SPACE_3);
+                ui.spinner();
+                let text = app.lang.tf("ocr.progress", &[("done", &done.to_string()), ("total", &total.to_string())]);
+                ui.label(Text::Label.rich(text).color(tk::TEXT_SECONDARY));
+            }
         });
     });
     if let Some(i) = show {
@@ -493,6 +500,10 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
             if toggle_icon(ui, app.viewer.tool == tool, icon, &l.t(key)).clicked() {
                 // « Modifier le contenu » est un mode : un second clic sur son bouton le quitte.
                 let next = if tool == Tool::EditContent && app.viewer.tool == Tool::EditContent { Tool::Select } else { tool };
+                // Document numérisé : la conversion en texte modifiable est d'abord confirmée.
+                if next == Tool::EditContent && super::ocr::ask_before_edit(app) {
+                    continue;
+                }
                 set_tool(app, next);
             }
         }
@@ -545,6 +556,11 @@ fn tools_row(app: &mut App, ui: &mut egui::Ui) {
                 app.viewer.hit = (app.viewer.hit + 1) % n;
                 app.viewer.scroll_to = Some(app.viewer.hits[app.viewer.hit].page);
             }
+        }
+        ui.separator();
+        // Injections de prompt : analyse seulement sur ce clic, jamais d'elle-même.
+        if ui_kit::icon_button(ui, icons::INJECTION, &l.t("injection.button")).clicked() {
+            super::injection::start(app);
         }
     });
 }

@@ -104,6 +104,34 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    /// Texte invisible ajusté au rectangle `rect` (couche de texte d'une page numérisée) :
+    /// rien n'est dessiné, mais le texte se sélectionne, se copie et se cherche à l'endroit
+    /// exact du mot de l'image. Hauteur de police tirée de la boîte du mot, largeur ajustée
+    /// par un étirement horizontal pour que la sélection couvre le mot entier.
+    pub fn invisible_text(&mut self, rect: Rect, text: &str) -> Result<(), PdfiumError> {
+        if text.trim().is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
+            return Ok(());
+        }
+        // Boîte d'un mot reconnu ≈ hampes + jambages : corps ≈ 85 % de sa hauteur,
+        // ligne de base à 78 % depuis le haut.
+        let size = (rect.h * 0.85).max(1.0);
+        let token = self.fonts.token(self.doc, FontKey::REGULAR, text)?;
+        let mut obj = PdfPageTextObject::new(self.doc, text, token, PdfPoints::new(size))?;
+        obj.set_render_mode(PdfPageTextRenderMode::Invisible)?;
+        let natural = obj.width().map(|w| w.value).unwrap_or(0.0);
+        let sx = if natural > 0.01 { rect.w / natural } else { 1.0 };
+        let stretch = Matrix { a: sx, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
+        let m = stretch.then(self.at(rect.x, rect.y + rect.h * 0.78));
+        self.place(&mut obj, m)?;
+        self.page.objects_mut().add_text_object(obj)?;
+        Ok(())
+    }
+
+    /// Nombre d'objets de premier niveau de la page (numéros des objets ajoutés ensuite).
+    pub fn object_count(&self) -> usize {
+        self.page.objects().len()
+    }
+
     /// Rectangle (ou ellipse) en coordonnées affichées.
     pub fn shape(&mut self, rect: Rect, kind: ShapeKind, stroke: Option<Stroke>, fill: Option<Color>, multiply: bool) -> Result<(), PdfiumError> {
         // Dessiné à l'origine (bas-gauche du rectangle), puis placé.

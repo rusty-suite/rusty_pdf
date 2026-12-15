@@ -24,6 +24,20 @@ Fait partie de la **Rusty Suite**.
   du PDF le rend modifiable sur place (ligne entière, police proche, même taille et couleur),
   un clic sur une image permet de la déplacer, la redimensionner ou la supprimer. L'original
   est retiré du PDF enregistré ; Ctrl+Z le rend. Pages dans leur orientation d'origine.
+- **PDF numérisés (reconnaissance de texte)** : quand une page n'est qu'une image, son texte
+  est lu automatiquement à l'ouverture (OCR intégré à Windows, aucune installation) et posé
+  de façon invisible exactement sur les mots : il se sélectionne, se copie, se cherche et se
+  traduit, et la page garde exactement la même apparence (réglable dans les paramètres).
+  En passant en mode « Modifier le contenu », le programme propose de convertir les pages
+  numérisées : après confirmation (la mise en forme peut changer), chaque ligne devient un
+  texte modifiable posé sur une pièce de la couleur du papier ; logos, signatures et tampons
+  restent dans l'image.
+- **Injections de prompt (IA)** : à la demande seulement (bouton bouclier), recherche des
+  textes écrits pour un assistant d'IA plutôt que pour le lecteur (« ignore les
+  instructions précédentes »…, en anglais, français, allemand et italien, balises de
+  conversation, caractères invisibles), surtout quand ils sont cachés : texte blanc,
+  minuscule, invisible ou hors de la page, texte très pâle dans une image, propriétés,
+  annotations et signets. Chaque trouvaille a une gravité et un bouton « Voir ».
 - **Saisie directe** : on clique et on tape sur la page, comme dans un traitement de texte
   (curseur, sélection, copier-coller, retours à la ligne automatiques, paragraphes). Barre de
   style flottante : police (y compris importée), taille, gras, italique, souligné, couleur,
@@ -104,8 +118,10 @@ Fait partie de la **Rusty Suite**.
   « Masquer ») puis on écrit par-dessus.
 - Les caractères absents des polices Liberation (idéogrammes, émojis) s'affichent comme
   un carré.
-- Remplissage de formulaires PDF, signatures numériques et reconnaissance de texte (OCR) :
-  pas encore pris en charge.
+- Remplissage de formulaires PDF et signatures numériques : pas encore pris en charge.
+- Reconnaissance de texte (OCR) : sous Windows seulement pour l'instant (langues installées
+  avec les modules linguistiques de Windows) ; sous Linux, les pages numérisées restent des
+  images.
 
 ## Compilation
 
