@@ -133,6 +133,9 @@ enum Drag {
         page: usize,
         last: (f32, f32),
         recorded: bool,
+        /// Segments du passage : retouches de pixels faites à la fin (`erase::erase_pixels`),
+        /// et trace montrée pendant le passage.
+        strokes: Vec<crate::erase::Segment>,
     },
 }
 
@@ -184,6 +187,8 @@ pub struct ViewerState {
     pub eraser_width: f32,
     /// Ce que la gomme efface (dessins, surlignages, textes et images ajoutés, texte du PDF).
     pub erase: crate::erase::Targets,
+    /// Ce que la gomme retire d'un élément touché (entier, partie, sous le cercle).
+    pub erase_mode: crate::erase::Mode,
     /// Miniature en cours de glisser (réorganisation des pages).
     thumb_drag: Option<usize>,
     /// Texte d'origine sélectionné (copie, traduction ; le document n'est pas modifié).
@@ -219,6 +224,7 @@ impl Default for ViewerState {
             whiteout: WhiteoutMode::default(),
             eraser_width: ERASER_WIDTH,
             erase: Default::default(),
+            erase_mode: Default::default(),
             thumb_drag: None,
             text: Default::default(),
         }
@@ -1247,17 +1253,30 @@ fn eraser_input(app: &mut App, ui: &egui::Ui, resp: &egui::Response, i: usize, g
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         ui.painter().circle_stroke(pos, radius * geom.scale, egui::Stroke::new(1.5, tk::ACCENT_RUST));
     }
+    // Trace du passage en cours : les retouches de pixels (images, ellipses pleines) ne
+    // s'appliquent qu'en relâchant ; la trace montre d'ici là ce qui sera retiré.
+    if let Some(Drag::Erase { page, strokes, .. }) = app.viewer.drag.as_ref() {
+        if *page == i && app.viewer.erase_mode != crate::erase::Mode::Whole {
+            let trail = egui::Color32::from_rgba_unmultiplied(196, 92, 52, 60);
+            for &(a, b) in strokes {
+                let (pa, pb) = (geom.to_screen(a), geom.to_screen(b));
+                ui.painter().line_segment([pa, pb], egui::Stroke::new(radius * 2.0 * geom.scale, trail));
+                ui.painter().circle_filled(pb, radius * geom.scale, trail);
+            }
+        }
+    }
     let start = resp.drag_started() || (resp.clicked() && app.viewer.drag.is_none());
     if start {
         app.viewer.current = i;
         // Les index des éléments vont changer : plus de sélection.
         app.viewer.select(None);
-        app.viewer.drag = Some(Drag::Erase { page: i, last: p, recorded: false });
+        app.viewer.drag = Some(Drag::Erase { page: i, last: p, recorded: false, strokes: vec![] });
     }
     let segment = match app.viewer.drag.as_mut() {
-        Some(Drag::Erase { page, last, .. }) if *page == i && (start || resp.dragged()) => {
+        Some(Drag::Erase { page, last, strokes, .. }) if *page == i && (start || resp.dragged()) => {
             let from = *last;
             *last = p;
+            strokes.push((from, p));
             Some(from)
         }
         _ => None,
@@ -1266,17 +1285,34 @@ fn eraser_input(app: &mut App, ui: &egui::Ui, resp: &egui::Response, i: usize, g
         erase_pass(app, i, from, p, radius);
     }
     if resp.drag_stopped() || (resp.clicked() && !resp.dragged()) {
-        if matches!(app.viewer.drag, Some(Drag::Erase { .. })) {
-            app.viewer.drag = None;
+        if let Some(Drag::Erase { page, recorded, strokes, .. }) = app.viewer.drag.take_if(|d| matches!(d, Drag::Erase { .. })) {
+            finish_erase(app, page, recorded, &strokes, radius);
         }
     }
 }
 
+/// Fin d'un passage : retouches de pixels des images et ellipses pleines touchées.
+fn finish_erase(app: &mut App, i: usize, recorded: bool, strokes: &[crate::erase::Segment], radius: f32) {
+    let (targets, mode) = (app.viewer.erase, app.viewer.erase_mode);
+    let Some(doc) = app.doc.as_mut() else { return };
+    let Some(page) = doc.project.pages.get(i) else { return };
+    let mut overlays = page.overlays.clone();
+    if !crate::erase::erase_pixels(&mut overlays, strokes, radius, targets, mode) {
+        return;
+    }
+    // Rien d'autre n'a été effacé pendant le passage : l'étape d'annulation est créée ici.
+    if !recorded {
+        doc.edit();
+    }
+    doc.project.pages[i].overlays = overlays;
+    doc.dirty = true;
+}
+
 /// Un passage de la gomme de `from` à `to` sur la page `i`.
 fn erase_pass(app: &mut App, i: usize, from: (f32, f32), to: (f32, f32), radius: f32) {
-    let targets = app.viewer.erase;
+    let (targets, mode) = (app.viewer.erase, app.viewer.erase_mode);
     // Texte d'origine : lignes touchées le long du passage (centre et bords du pinceau).
-    let hidden = if targets.pdf_text {
+    let points = if targets.pdf_text {
         let len = (to.0 - from.0).hypot(to.1 - from.1);
         let n = (len / radius.max(1.0)).ceil().max(1.0) as usize;
         let mut pts = Vec::new();
@@ -1285,16 +1321,36 @@ fn erase_pass(app: &mut App, i: usize, from: (f32, f32), to: (f32, f32), radius:
             let c = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
             pts.extend([c, (c.0 - radius, c.1), (c.0 + radius, c.1), (c.0, c.1 - radius), (c.0, c.1 + radius)]);
         }
-        super::content_edit::text_objects_at(app, i, &pts)
+        pts
     } else {
         vec![]
     };
+    // Mode « entier » : lignes touchées masquées. Sinon chaque ligne touchée devient une
+    // zone de texte, dont la gomme retire les mots ou les lettres sous le pinceau.
+    let (hidden, replacements) = if points.is_empty() {
+        (vec![], vec![])
+    } else if mode == crate::erase::Mode::Whole {
+        (super::content_edit::text_objects_at(app, i, &points), vec![])
+    } else {
+        let lines = super::content_edit::text_lines_at(app, i, &points);
+        let mut hidden = Vec::new();
+        let mut added = Vec::new();
+        for (objects, overlay) in lines {
+            // Ligne effectivement entamée (le pinceau peut ne toucher que son cadre).
+            if let Some(rest) = crate::erase::erase_text_overlay(&overlay, from, to, radius, mode) {
+                hidden.extend(objects);
+                added.extend(rest);
+            }
+        }
+        (hidden, added)
+    };
     let doc = app.doc.as_mut().unwrap();
     let mut overlays = doc.project.pages[i].overlays.clone();
-    let changed = crate::erase::erase(&mut overlays, from, to, radius, targets);
+    let changed = crate::erase::erase(&mut overlays, from, to, radius, targets, mode);
     if !changed && hidden.is_empty() {
         return;
     }
+    overlays.extend(replacements);
     // Étape d'annulation créée au premier effacement réel du passage (état d'avant).
     if let Some(Drag::Erase { recorded, .. }) = app.viewer.drag.as_mut() {
         if !*recorded {
@@ -1303,9 +1359,7 @@ fn erase_pass(app: &mut App, i: usize, from: (f32, f32), to: (f32, f32), radius:
         }
     }
     let page = &mut doc.project.pages[i];
-    if changed {
-        page.overlays = overlays;
-    }
+    page.overlays = overlays;
     page.hidden.extend(hidden);
     doc.dirty = true;
 }

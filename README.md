@@ -17,8 +17,10 @@ Fait partie de la **Rusty Suite**.
   couleur, son épaisseur et sa forme (rectangle ou ellipse) se changent après coup.
 - **Gomme** : efface réellement, comme une vraie gomme de taille réglable, ce qui est
   choisi parmi les dessins (crayon, traits, formes, masquages), les surlignages, les textes
-  et images ajoutés et le texte d'origine du PDF. Un trait de crayon est coupé là où passe
-  la gomme, un surlignage est coupé en deux ; un seul Ctrl+Z rétablit tout le passage.
+  et images ajoutés et le texte d'origine du PDF, de trois façons : l'objet entier, une
+  partie de l'objet (coupé au passage : mot d'un texte, tranche d'un surlignage ou d'une
+  image) ou seulement ce que couvre le cercle (lettres, pixels, trou dans une surface).
+  Un seul Ctrl+Z rétablit tout le passage.
   Annuler / rétablir sans limite pratique (Ctrl+Z, Ctrl+Y).
 - **Modification du contenu d'origine** (outil « Modifier le contenu ») : un clic sur un texte
   du PDF le rend modifiable sur place (ligne entière, police proche, même taille et couleur),
