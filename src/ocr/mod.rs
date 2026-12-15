@@ -96,6 +96,51 @@ pub fn recognize(image: &image::RgbaImage) -> Result<Vec<Line>, String> {
     }
 }
 
+/// Couleurs d'une ligne dans l'image : fond (moyenne des 40 % de pixels les plus clairs) et
+/// encre (moyenne des 10 % les plus sombres). Servent à rendre une ligne modifiable sans
+/// changer son allure : pièce de la couleur du papier, texte de la couleur de l'encre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineColors {
+    pub background: [u8; 3],
+    pub ink: [u8; 3],
+}
+
+impl Default for LineColors {
+    fn default() -> Self {
+        LineColors { background: [255, 255, 255], ink: [0, 0, 0] }
+    }
+}
+
+/// Couleurs de la zone `rect` (fractions de l'image).
+pub fn line_colors(image: &image::RgbaImage, rect: [f32; 4]) -> LineColors {
+    let (w, h) = (image.width() as f32, image.height() as f32);
+    let x0 = (rect[0] * w).floor().max(0.0) as u32;
+    let y0 = (rect[1] * h).floor().max(0.0) as u32;
+    let x1 = ((rect[0] + rect[2]) * w).ceil().min(w) as u32;
+    let y1 = ((rect[1] + rect[3]) * h).ceil().min(h) as u32;
+    let mut px: Vec<(u32, [u8; 3])> = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = image.get_pixel(x, y);
+            let luma = u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114;
+            px.push((luma, [p[0], p[1], p[2]]));
+        }
+    }
+    if px.is_empty() {
+        return LineColors::default();
+    }
+    px.sort_unstable_by_key(|p| p.0);
+    let avg = |s: &[(u32, [u8; 3])]| {
+        let n = s.len().max(1) as u32;
+        let sum = s.iter().fold([0u32; 3], |a, p| [a[0] + u32::from(p.1[0]), a[1] + u32::from(p.1[1]), a[2] + u32::from(p.1[2])]);
+        [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8]
+    };
+    let n = px.len();
+    let dark = (n / 10).max(1);
+    let light = (n * 2 / 5).max(1);
+    LineColors { background: avg(&px[n - light..]), ink: avg(&px[..dark]) }
+}
+
 /// Page rendue par le moteur (egui) → image à reconnaître.
 pub fn from_color_image(c: &egui::ColorImage) -> image::RgbaImage {
     let raw: Vec<u8> = c.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
@@ -161,5 +206,20 @@ mod tests {
     #[test]
     fn empty_image_gives_nothing() {
         assert_eq!(recognize(&image::RgbaImage::new(0, 0)).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn line_colors_find_paper_and_ink() {
+        // Papier crème, texte bleu foncé sur 20 % de la zone.
+        let mut img = image::RgbaImage::from_pixel(100, 10, image::Rgba([250, 245, 230, 255]));
+        for x in 0..20 {
+            for y in 0..10 {
+                img.put_pixel(x, y, image::Rgba([10, 20, 90, 255]));
+            }
+        }
+        let c = line_colors(&img, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(c.background, [250, 245, 230]);
+        assert_eq!(c.ink, [10, 20, 90]);
+        assert_eq!(line_colors(&img, [2.0, 2.0, 0.1, 0.1]), LineColors::default());
     }
 }

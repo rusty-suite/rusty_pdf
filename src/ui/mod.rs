@@ -4,6 +4,7 @@ pub mod content_edit;
 pub mod convert;
 pub mod dialogs;
 pub mod merge;
+pub mod ocr;
 pub mod page_view;
 pub mod pages;
 pub mod print;

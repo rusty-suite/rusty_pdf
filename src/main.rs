@@ -20,6 +20,7 @@ mod keys;
 mod lang;
 mod model;
 mod ocr;
+mod ocr_edit;
 mod paper;
 mod print;
 mod recovery;

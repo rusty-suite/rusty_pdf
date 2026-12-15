@@ -422,6 +422,8 @@ office_found = "LibreOffice trouvé"
 office_missing = "LibreOffice non installé"
 autosave = "Copie de récupération"
 autosave_help = "Garde une copie des modifications non enregistrées dans le dossier de l'application ; elle est reproposée après un plantage. Le fichier d'origine n'est écrit qu'à l'enregistrement."
+ocr_auto = "Reconnaître le texte des PDF numérisés"
+ocr_auto_help = "Quand une page n'est qu'une image, son texte est lu et posé de façon invisible par-dessus : il se sélectionne, se copie, se cherche et se traduit. La page garde exactement la même apparence."
 autosave_interval = "Toutes les"
 
 [explorer]
@@ -527,3 +529,15 @@ mb = "{n} Mo"
 [select]
 copy = "Copier le texte sélectionné (Ctrl+C)"
 copied = "Texte copié"
+
+[ocr]
+progress = "Reconnaissance du texte {done}/{total}"
+done = "Texte reconnu"
+done_text = "Le texte de {count} page(s) numérisée(s) se sélectionne, se copie et se cherche maintenant."
+unavailable = "Reconnaissance du texte indisponible"
+unavailable_text = "Aucune reconnaissance de texte n'est disponible sur ce système (sous Windows, il faut la fonction OCR de la langue, installée avec le module linguistique)."
+edit_title = "Document numérisé"
+edit_text = "Ce document est une image numérisée. Pour le modifier, chaque ligne de texte devient un texte modifiable posé sur une pièce de la couleur du papier. La mise en forme peut changer : police standard, erreurs de lecture possibles. Logos, signatures et tampons restent tels quels. Continuer ?"
+edit_accept = "Convertir et modifier"
+converted = "Texte modifiable"
+converted_text = "{count} page(s) numérisée(s) convertie(s) : chaque ligne est maintenant un élément que l'on peut modifier, déplacer ou gommer."

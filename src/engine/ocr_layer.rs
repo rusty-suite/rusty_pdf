@@ -16,12 +16,14 @@ use crate::ocr;
 use pdfium_render::prelude::*;
 
 /// Contenu d'une page, pour savoir si elle est numérisée.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageScan {
     /// Caractères de texte visibles.
     pub visible_chars: usize,
     /// Caractères de texte invisibles (couche de texte déjà présente).
     pub invisible_chars: usize,
+    /// Numéros des objets de texte invisibles (masqués quand la page devient modifiable).
+    pub invisible_objects: Vec<u32>,
     /// Part de la page couverte par des images (0 à 1, plafonnée).
     pub image_cover: f32,
 }
@@ -50,11 +52,12 @@ pub fn scan_page(doc: &PdfDocument, index: u16) -> Result<PageScan, PdfiumError>
     let area = (page.width().value * page.height().value).max(1.0);
     let mut scan = PageScan::default();
     let mut image_area = 0.0f32;
-    walk(&page, &mut |_, object, to_page| {
+    walk(&page, &mut |id, object, to_page| {
         if let Some(t) = object.as_text_object() {
             let n = t.text().chars().filter(|c| !c.is_whitespace()).count();
             if is_invisible(t) {
                 scan.invisible_chars += n;
+                scan.invisible_objects.push(id);
             } else {
                 scan.visible_chars += n;
             }

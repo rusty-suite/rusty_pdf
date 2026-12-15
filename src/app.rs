@@ -74,6 +74,9 @@ pub struct Settings {
     /// Traduction par un modèle de langue local (adresse, modèle, dernière langue).
     #[serde(default)]
     pub translate: crate::translate::TranslateSettings,
+    /// Reconnaître automatiquement le texte des pages numérisées à l'ouverture (`ui::ocr`).
+    #[serde(default = "default_true")]
+    pub ocr_auto: bool,
 }
 
 /// Délai avant de reposer la question du lecteur par défaut après « Plus tard » (30 jours).
@@ -113,6 +116,7 @@ impl Default for Settings {
             default_asked_at: 0,
             image_compression: None,
             translate: Default::default(),
+            ocr_auto: true,
         }
     }
 }
@@ -209,6 +213,8 @@ pub enum Confirm {
     Unsaved(AfterSave),
     /// Fichiers déposés alors qu'un document est ouvert : ouvrir ou insérer ?
     Dropped(Vec<PathBuf>),
+    /// Document numérisé : le rendre modifiable (la mise en forme peut changer) ?
+    ScannedEdit,
 }
 
 /// Onglet mis de côté : son document et l'état de l'éditeur (vue, sélection de pages).
@@ -331,6 +337,8 @@ pub struct App {
     pub split: ui::split::SplitDialog,
     /// Traduction locale du texte sélectionné (voir `translate`).
     pub translate: ui::translate::TranslateState,
+    /// Reconnaissance du texte des pages numérisées (voir `ui::ocr`).
+    pub ocr: ui::ocr::OcrState,
     /// Enregistrements en attente (parties d'une séparation), traités un par un.
     save_queue: Vec<(Project, PathBuf)>,
     /// Bilan de la file : (enregistrés, échecs, total, dossier).
@@ -414,6 +422,7 @@ impl App {
             print: Default::default(),
             split: Default::default(),
             translate: Default::default(),
+            ocr: Default::default(),
             save_queue: vec![],
             queue_report: (0, 0, 0, None),
             opening: vec![],
@@ -582,6 +591,10 @@ impl App {
     fn opened(&mut self, path: PathBuf, purpose: OpenPurpose, info: SourceInfo) {
         let id = info.id;
         self.sources.push(info.clone());
+        // Pages qui rejoignent le document : examinées (texte des pages numérisées).
+        if !matches!(purpose, OpenPurpose::Replace { .. }) {
+            ui::ocr::enqueue_source(self, &info);
+        }
         match purpose {
             OpenPurpose::Document => {
                 self.new_tab();
@@ -773,6 +786,7 @@ impl App {
                 self.engine.close(id);
                 self.thumbs.forget(id);
                 crate::ui::content_edit::forget(self, id);
+                crate::ui::ocr::forget(self, id);
                 self.sources.retain(|s| s.id != id);
             }
         }
@@ -1018,6 +1032,7 @@ impl App {
         ui::print::poll(self, now);
         ui::viewer::poll(self);
         ui::translate::poll(self, ctx);
+        ui::ocr::poll(self, ctx);
         // Logo : tourne pendant une ouverture ou un enregistrement.
         let busy = !self.opening.is_empty() || !self.reflowing.is_empty() || self.saving.is_some();
         if busy && !self.working {

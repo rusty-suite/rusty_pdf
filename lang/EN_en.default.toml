@@ -422,6 +422,8 @@ office_found = "LibreOffice found"
 office_missing = "LibreOffice not installed"
 autosave = "Recovery copy"
 autosave_help = "Keeps a copy of unsaved changes in the application folder; it is offered again after a crash. The original file is only written when you save."
+ocr_auto = "Recognize the text of scanned PDFs"
+ocr_auto_help = "When a page is only an image, its text is read and laid invisibly over it: it can then be selected, copied, searched and translated. The page looks exactly the same."
 autosave_interval = "Every"
 
 [explorer]
@@ -527,3 +529,15 @@ mb = "{n} MB"
 [select]
 copy = "Copy the selected text (Ctrl+C)"
 copied = "Text copied"
+
+[ocr]
+progress = "Recognizing text {done}/{total}"
+done = "Text recognized"
+done_text = "The text of {count} scanned page(s) can now be selected, copied and searched."
+unavailable = "Text recognition unavailable"
+unavailable_text = "No text recognition is available on this system (Windows needs the language's OCR feature, installed with the language pack)."
+edit_title = "Scanned document"
+edit_text = "This document is a scanned image. To edit it, each line of text is turned into editable text over a patch of the paper's color. The layout may change: standard font, reading mistakes possible. Logos, signatures and stamps stay as they are. Continue?"
+edit_accept = "Convert and edit"
+converted = "Text is editable"
+converted_text = "{count} scanned page(s) converted: each line is now an element you can edit, move or erase."

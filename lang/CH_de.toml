@@ -422,6 +422,8 @@ office_found = "LibreOffice gefunden"
 office_missing = "LibreOffice nicht installiert"
 autosave = "Wiederherstellungskopie"
 autosave_help = "Bewahrt eine Kopie der nicht gespeicherten Änderungen im Programmordner auf; sie wird nach einem Absturz wieder angeboten. Die Originaldatei wird nur beim Speichern geschrieben."
+ocr_auto = "Text gescannter PDFs erkennen"
+ocr_auto_help = "Ist eine Seite nur ein Bild, wird ihr Text gelesen und unsichtbar darübergelegt: Er lässt sich dann auswählen, kopieren, suchen und übersetzen. Die Seite sieht genau gleich aus."
 autosave_interval = "Alle"
 
 [explorer]
@@ -527,3 +529,15 @@ mb = "{n} MB"
 [select]
 copy = "Markierten Text kopieren (Strg+C)"
 copied = "Text kopiert"
+
+[ocr]
+progress = "Texterkennung {done}/{total}"
+done = "Text erkannt"
+done_text = "Der Text von {count} gescannten Seite(n) lässt sich jetzt auswählen, kopieren und suchen."
+unavailable = "Texterkennung nicht verfügbar"
+unavailable_text = "Auf diesem System ist keine Texterkennung verfügbar (unter Windows wird die OCR-Funktion der Sprache benötigt, die mit dem Sprachpaket installiert wird)."
+edit_title = "Gescanntes Dokument"
+edit_text = "Dieses Dokument ist ein gescanntes Bild. Zum Bearbeiten wird jede Textzeile zu bearbeitbarem Text auf einem Flicken in Papierfarbe. Das Layout kann sich ändern: Standardschrift, Lesefehler möglich. Logos, Unterschriften und Stempel bleiben unverändert. Fortfahren?"
+edit_accept = "Umwandeln und bearbeiten"
+converted = "Text bearbeitbar"
+converted_text = "{count} gescannte Seite(n) umgewandelt: Jede Zeile ist jetzt ein Element, das bearbeitet, verschoben oder radiert werden kann."

@@ -422,6 +422,8 @@ office_found = "LibreOffice trovato"
 office_missing = "LibreOffice non installato"
 autosave = "Copia di recupero"
 autosave_help = "Conserva una copia delle modifiche non salvate nella cartella del programma; viene riproposta dopo un arresto anomalo. Il file originale viene scritto solo al salvataggio."
+ocr_auto = "Riconoscere il testo dei PDF scansionati"
+ocr_auto_help = "Quando una pagina è solo un'immagine, il suo testo viene letto e posato in modo invisibile sopra: si può selezionare, copiare, cercare e tradurre. La pagina mantiene esattamente lo stesso aspetto."
 autosave_interval = "Ogni"
 
 [explorer]
@@ -527,3 +529,15 @@ mb = "{n} MB"
 [select]
 copy = "Copia il testo selezionato (Ctrl+C)"
 copied = "Testo copiato"
+
+[ocr]
+progress = "Riconoscimento del testo {done}/{total}"
+done = "Testo riconosciuto"
+done_text = "Il testo di {count} pagina/e scansionata/e ora si può selezionare, copiare e cercare."
+unavailable = "Riconoscimento del testo non disponibile"
+unavailable_text = "Nessun riconoscimento del testo è disponibile su questo sistema (con Windows serve la funzione OCR della lingua, installata con il pacchetto di lingua)."
+edit_title = "Documento scansionato"
+edit_text = "Questo documento è un'immagine scansionata. Per modificarlo, ogni riga di testo diventa un testo modificabile posato su una toppa del colore della carta. L'impaginazione può cambiare: carattere standard, possibili errori di lettura. Loghi, firme e timbri restano come sono. Continuare?"
+edit_accept = "Converti e modifica"
+converted = "Testo modificabile"
+converted_text = "{count} pagina/e scansionata/e convertita/e: ogni riga è ora un elemento che si può modificare, spostare o cancellare."
