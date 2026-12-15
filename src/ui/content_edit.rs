@@ -134,20 +134,11 @@ pub fn click(app: &mut App, i: usize, p: (f32, f32)) {
         app.viewer.select(None);
         return;
     };
-    let (r, scale) = item_rect(&page, &app.sources, it.rect);
+    let (r, _) = item_rect(&page, &app.sources, it.rect);
     match it.kind {
-        ContentKind::Text { text, size, serif, mono, bold, italic, color } => {
-            let family = if mono { Family::Mono } else if serif { Family::Serif } else { Family::Sans };
-            let font = FontKey::new(family, bold, italic);
-            let size = (size * scale).max(1.0);
-            let style = RunStyle { font, size, color: Color(color), underline: false };
-            let rich = RichText::plain(&text, style, Align::Left);
-            // Largeur : celle d'origine, ou celle du texte dans la police de remplacement si
-            // elle est plus large (le texte ne doit pas passer à la ligne).
-            let w = (r.w * 1.05).max(fonts::text_width(font, size, &text) + 4.0);
-            let h = text_edit::fit_height(&rich, w);
-            let rect = Rect::new(r.x, r.y + r.h / 2.0 - h / 2.0, w, h);
-            let idx = replace(app, i, &it.objects, Overlay::Text { rect, text: rich });
+        ContentKind::Text { .. } => {
+            let Some(overlay) = text_overlay(&page, &app.sources, &it) else { return };
+            let idx = replace(app, i, &it.objects, overlay);
             // L'outil reste actif (mode) : on modifie le texte suivant d'un simple clic.
             app.viewer.select(Some((i, idx)));
             text_edit::start(app, i, idx, None);
@@ -157,6 +148,43 @@ pub fn click(app: &mut App, i: usize, p: (f32, f32)) {
             app.viewer.content.image = Some(PendingImage { page_uid: page.uid, objects: it.objects.clone(), rect: r, rx });
         }
     }
+}
+
+/// Zone de texte qui remplace une ligne de texte d'origine : même place, police proche,
+/// même taille et couleur. None : l'élément n'est pas un texte.
+fn text_overlay(page: &PageRef, sources: &[SourceInfo], it: &ContentItem) -> Option<Overlay> {
+    let ContentKind::Text { text, size, serif, mono, bold, italic, color } = &it.kind else { return None };
+    let (r, scale) = item_rect(page, sources, it.rect);
+    let family = if *mono { Family::Mono } else if *serif { Family::Serif } else { Family::Sans };
+    let font = FontKey::new(family, *bold, *italic);
+    let size = (size * scale).max(1.0);
+    let style = RunStyle { font, size, color: Color(*color), underline: false };
+    let rich = RichText::plain(text, style, Align::Left);
+    // Largeur : celle d'origine, ou celle du texte dans la police de remplacement si
+    // elle est plus large (le texte ne doit pas passer à la ligne).
+    let w = (r.w * 1.05).max(fonts::text_width(font, size, text) + 4.0);
+    let h = text_edit::fit_height(&rich, w);
+    Some(Overlay::Text { rect: Rect::new(r.x, r.y + r.h / 2.0 - h / 2.0, w, h), text: rich })
+}
+
+/// Gomme en mode « partie » ou « sous le cercle » sur le texte du PDF : lignes d'origine
+/// touchées (pas encore masquées), chacune avec la zone de texte qui la remplace, où la
+/// gomme retire ensuite les mots ou les lettres touchés.
+pub fn text_lines_at(app: &mut App, i: usize, points: &[(f32, f32)]) -> Vec<(Vec<u32>, Overlay)> {
+    let page = app.doc.as_ref().unwrap().project.pages[i].clone();
+    let Some(key) = source_of(&page) else { return vec![] };
+    let Some(items) = items_of(app, key) else { return vec![] };
+    let mut out: Vec<(Vec<u32>, Overlay)> = Vec::new();
+    for &p in points {
+        let Some(it) = item_at(&page, &items, &app.sources, p).filter(|it| matches!(it.kind, ContentKind::Text { .. })) else { continue };
+        if it.objects.iter().all(|o| page.hidden.contains(o)) || out.iter().any(|(objs, _)| *objs == it.objects) {
+            continue;
+        }
+        if let Some(o) = text_overlay(&page, &app.sources, it) {
+            out.push((it.objects.clone(), o));
+        }
+    }
+    out
 }
 
 /// Gomme « contenu » : le texte (ligne) ou l'image d'origine cliqué est retiré du PDF

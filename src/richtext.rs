@@ -186,7 +186,6 @@ impl RichText {
     }
 
     /// Texte complet, paragraphes séparés par des retours à la ligne.
-    #[cfg(test)]
     pub fn text(&self) -> String {
         self.paragraphs.iter().map(|p| p.text()).collect::<Vec<_>>().join("\n")
     }
