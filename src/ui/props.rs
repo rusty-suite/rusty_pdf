@@ -418,6 +418,16 @@ fn defaults(app: &mut App, ui: &mut egui::Ui) {
                 label(ui, &lang.t("tool.whiteout_width"));
                 ui.add(egui::Slider::new(&mut v.eraser_width, 2.0..=60.0).suffix(" pt"));
             });
+            // Ce que la gomme retire d'un élément touché : tout, la partie, ou le dessous du cercle.
+            let modes = crate::erase::Mode::ALL;
+            let labels: Vec<String> = modes.iter().map(|m| lang.t(m.key())).collect();
+            let mut idx = modes.iter().position(|m| *m == v.erase_mode).unwrap_or(1);
+            ui.horizontal(|ui| {
+                label(ui, &lang.t("tool.eraser_mode"));
+                ui_kit::select(ui, "eraser_mode", &mut idx, &labels);
+            });
+            v.erase_mode = modes[idx];
+            ui.label(Text::Caption.rich(lang.t(&format!("{}_help", v.erase_mode.key()))).color(tk::TEXT_MUTED));
             label(ui, &lang.t("tool.eraser_targets"));
             let t = &mut v.erase;
             ui.checkbox(&mut t.drawings, Text::Label.rich(lang.t("tool.eraser_drawings")));
