@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.19.0] - 2026-12-16
+
 ### Ajouté
 - Gomme : trois façons d'effacer, au choix dans ses réglages. « L'objet entier » : tout élément touché disparaît. « Une partie de l'objet » (par défaut) : l'élément est coupé au passage et seule la partie touchée part (trait ou contour coupé, mot retiré d'un texte, tranche d'un surlignage, d'un masquage, d'un rectangle plein ou d'une image). « Seulement sous le cercle » : seul ce que couvre le cercle part (lettres d'un texte, pixels d'une image, trou dans un surlignage ou une forme pleine). Le texte d'origine du PDF suit aussi ces modes : la ligne touchée devient une zone de texte d'où le mot ou les lettres sont retirés. Les retouches d'images se font en relâchant ; une trace montre d'ici là ce qui sera retiré.
 
