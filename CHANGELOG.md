@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.19.1] - 2026-12-17
+
 ### Corrigé
 - La croix d'un onglet de document faisait planter le programme (il se fermait entièrement, et la mise à jour était ensuite annulée par la restauration automatique). Le document était fermé au milieu du dessin de l'écran ; la fermeture se fait maintenant une fois l'écran dessiné, l'écran des pages ne suppose plus qu'un document existe, et un test vérifie ces règles. L'info-bulle précise que le programme reste ouvert.
 
