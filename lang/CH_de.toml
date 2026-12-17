@@ -460,7 +460,7 @@ prompt_never = "Nicht mehr fragen"
 failed = "Neues Fenster konnte nicht geöffnet werden"
 
 [tabs]
-close = "Schliessen (Mittelklick)"
+close_tab = "Diesen Tab schliessen (mittlere Maustaste); das Programm bleibt geöffnet"
 new = "Neues leeres Dokument in einem Tab (Strg+N)"
 
 [content]

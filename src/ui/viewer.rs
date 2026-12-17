@@ -345,8 +345,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     drop_abandoned_texts(app);
     text_edit::keyboard(app, ctx);
     let mut keys_free = !ctx.wants_keyboard_input() && app.viewer.editing.is_none();
+    let mut tab_action = None;
     workspace(ctx, |ui| {
-        tabs_row(app, ui);
+        tab_action = tabs_row(app, ui);
         tools_row(app, ui);
         egui::SidePanel::left("viewer_thumbs")
             .resizable(true)
@@ -362,6 +363,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         );
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tk::BG_PANEL)).show_inside(ui, |ui| pages_view(app, ui));
     });
+    // Après le dessin seulement : fermer ou changer d'onglet ne touche jamais un écran à
+    // moitié dessiné.
+    if let Some(action) = tab_action {
+        apply_tab_action(app, action);
+        return;
+    }
     keys_free &= !ctx.wants_keyboard_input();
     if keys_free {
         keyboard(app, ctx);
@@ -431,10 +438,39 @@ fn empty(app: &mut App, ctx: &egui::Context) {
 
 /// Barre des documents ouverts, comme les onglets d'un navigateur : un clic affiche le
 /// document, × (ou clic du milieu) le ferme, + ouvre un document vierge.
-fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
+/// Action demandée dans la barre des onglets de documents.
+///
+/// Noms explicites : fermer un *onglet* ne ferme jamais le *programme*. La barre ne fait
+/// que renvoyer l'action ; elle est appliquée par `apply_tab_action` une fois toute
+/// l'image dessinée (voir `show`). Fermer le document au milieu du dessin laissait la
+/// suite de l'écran (pages, miniatures) lire un document disparu : le programme
+/// plantait, et la croix de l'onglet semblait fermer tout le programme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabAction {
+    /// Afficher l'onglet `i`.
+    ShowTab(usize),
+    /// Fermer l'onglet `i` (question s'il a des modifications) ; le programme reste ouvert.
+    CloseTab(usize),
+    /// Ouvrir un nouvel onglet avec un document vierge.
+    NewTab,
+}
+
+/// Applique l'action de la barre des onglets, après le dessin de l'image.
+pub fn apply_tab_action(app: &mut App, action: TabAction) {
+    match action {
+        TabAction::ShowTab(i) => app.switch_tab(i),
+        TabAction::CloseTab(i) => app.request_close_tab(i),
+        TabAction::NewTab => app.new_document(),
+    }
+}
+
+/// Barre des onglets de documents. Reçoit l'application en lecture seule (`&App`) : elle
+/// ne peut rien changer pendant le dessin (garantie vérifiée par le compilateur) et
+/// renvoie l'action demandée, appliquée ensuite par `show`.
+fn tabs_row(app: &App, ui: &mut egui::Ui) -> Option<TabAction> {
     let titles = app.tab_titles();
     if titles.is_empty() {
-        return;
+        return None;
     }
     let (mut show, mut close, mut add) = (None, None, false);
     egui::ScrollArea::horizontal().id_salt("doc_tabs").max_height(34.0).show(ui, |ui| {
@@ -458,7 +494,7 @@ fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
                         if r.middle_clicked() {
                             close = Some(i);
                         }
-                        if ui.add(egui::Button::new(ui_kit::icons::rich(ui_kit::icons::phosphor::X, 12.0)).frame(false)).on_hover_text(app.lang.t("tabs.close")).clicked() {
+                        if ui.add(egui::Button::new(ui_kit::icons::rich(ui_kit::icons::phosphor::X, 12.0)).frame(false)).on_hover_text(app.lang.t("tabs.close_tab")).clicked() {
                             close = Some(i);
                         }
                     });
@@ -476,14 +512,12 @@ fn tabs_row(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
-    if let Some(i) = show {
-        app.switch_tab(i);
-    }
-    if let Some(i) = close {
-        app.request_close_tab(i);
-    }
-    if add {
-        app.new_document();
+    // Une seule action par image ; fermer passe avant afficher (clic sur la croix d'un onglet).
+    match (close, show, add) {
+        (Some(i), ..) => Some(TabAction::CloseTab(i)),
+        (None, Some(i), _) => Some(TabAction::ShowTab(i)),
+        (None, None, true) => Some(TabAction::NewTab),
+        _ => None,
     }
 }
 
@@ -808,7 +842,9 @@ fn apply_thumb_action(app: &mut App, action: ThumbAction) {
 
 fn pages_view(app: &mut App, ui: &mut egui::Ui) {
     let avail = ui.available_size();
-    let sizes: Vec<(f32, f32)> = app.doc.as_ref().unwrap().project.pages.iter().map(|p| p.display_size(&app.sources)).collect();
+    // Filet de sécurité : sans document (fermé ailleurs), rien à dessiner, pas de plantage.
+    let Some(doc) = app.doc.as_ref() else { return };
+    let sizes: Vec<(f32, f32)> = doc.project.pages.iter().map(|p| p.display_size(&app.sources)).collect();
     let max_w = sizes.iter().map(|s| s.0).fold(1.0, f32::max);
     let fit = ((avail.x - 2.0 * GAP - 14.0) / max_w).clamp(ZOOM_MIN, ZOOM_MAX);
     app.viewer.fit = fit;
@@ -849,7 +885,8 @@ fn pages_view(app: &mut App, ui: &mut egui::Ui) {
             }
             let left = (total.x - size.0 * scale) / 2.0;
             let geom = PageGeom::new(origin + Vec2::new(left, top), *size, scale);
-            let page = app.doc.as_ref().unwrap().project.pages[i].clone();
+            // Document ou page disparus (fermeture, suppression) : rien à dessiner, pas de plantage.
+            let Some(page) = app.doc.as_ref().and_then(|d| d.project.pages.get(i)).cloned() else { break };
             page_view::paint_page(ui, ui.painter(), geom, &page, &app.sources, &mut app.thumbs, &app.engine);
             paint_hits(app, ui, i, geom);
             interact(app, ui, i, geom);
@@ -1531,5 +1568,36 @@ mod thumb_tests {
         assert_eq!(drop_index(&rects, 10.0), 0);
         assert_eq!(drop_index(&rects, 60.0), 1); // sous le milieu de la première
         assert_eq!(drop_index(&rects, 400.0), 3);
+    }
+}
+
+#[cfg(test)]
+mod tab_bar_guard {
+    /// Garde-fou (plantage du 2026-12-17, et déjà le 2026-12-01 et le 2026-12-10 sous
+    /// d'autres numéros de ligne) : fermer un onglet pendant le dessin faisait planter le
+    /// programme, et la croix de l'onglet semblait fermer tout le programme. La barre des
+    /// onglets doit rester en lecture seule et renvoyer son action ; l'écran des pages ne
+    /// doit jamais supposer qu'un document existe.
+    #[test]
+    fn tab_bar_never_changes_the_document_while_drawing() {
+        // Nom en deux morceaux : le test des clés de langue y verrait sinon une clé « viewer.rs ».
+        let src = include_str!(concat!("viewer", ".rs"));
+        let body = |name: &str| {
+            let start = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fonction {name} introuvable"));
+            let end = src[start + 1..].find("\nfn ").map_or(src.len(), |e| start + 1 + e);
+            &src[start..end]
+        };
+        let tabs = body("tabs_row");
+        assert!(tabs.starts_with("fn tabs_row(app: &App,"), "la barre des onglets doit recevoir l'application en lecture seule");
+        for forbidden in ["request_close_tab", "close_document", "switch_tab(", "new_document("] {
+            assert!(!tabs.contains(forbidden), "la barre des onglets ne doit pas appeler {forbidden} pendant le dessin");
+        }
+        let pages = body("pages_view");
+        assert!(!pages.contains("app.doc.as_ref().unwrap()") && !pages.contains("app.doc.as_mut().unwrap()"), "l'écran des pages doit tolérer l'absence de document");
+        // L'action est appliquée après le dessin, dans `show`.
+        let show = body("show");
+        let drawn = show.find("pages_view(app, ui)").expect("dessin des pages");
+        let applied = show.find("apply_tab_action(app, action)").expect("application de l'action d'onglet");
+        assert!(applied > drawn, "l'action d'onglet doit être appliquée après le dessin");
     }
 }

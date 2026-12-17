@@ -114,6 +114,24 @@ Fait partie de la **Rusty Suite**.
   automatiquement la police Liberation correspondante. La mise en page est mesurée avec
   les mêmes métriques que celles du PDF : l'aperçu correspond au résultat.
 
+## Règles de développement (fermeture des documents)
+
+- **Fermer un onglet ne ferme jamais le programme.** La croix d'un onglet (et le clic du
+  milieu) ferme ce document seulement ; la croix de la fenêtre, avec un document ouvert, ne
+  ferme elle aussi que le document affiché. Le programme ne se ferme qu'avec la croix de la
+  fenêtre quand aucun document n'est ouvert.
+- **Rien ne change pendant le dessin d'un écran.** Une barre ou un panneau qui demande une
+  action sur les documents (fermer, changer d'onglet, nouveau document) la *renvoie* sous
+  un nom explicite (`TabAction::CloseTab`, `ShowTab`, `NewTab`) ; elle est appliquée une
+  fois l'image entièrement dessinée. La barre des onglets ne reçoit l'application qu'en
+  lecture seule (`&App`) : le compilateur refuse toute modification.
+- **Le dessin ne suppose jamais qu'un document existe** : `let Some(doc) = … else { return }`,
+  jamais `app.doc.as_ref().unwrap()` dans le dessin des pages.
+- Le test `tab_bar_never_changes_the_document_while_drawing` vérifie ces règles ; ne pas le
+  désactiver. Origine : un plantage à la fermeture d'un onglet (le document disparaissait
+  au milieu du dessin), qui donnait l'impression que la croix fermait tout le programme et
+  faisait annuler la mise à jour par la restauration automatique.
+
 ## Limites connues
 
 - Le texte déjà présent dans un PDF ne se modifie pas directement : on le masque (outil

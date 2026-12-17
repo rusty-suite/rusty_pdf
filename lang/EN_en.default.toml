@@ -460,7 +460,7 @@ prompt_never = "Don't ask again"
 failed = "Could not open a new window"
 
 [tabs]
-close = "Close (middle click)"
+close_tab = "Close this tab (middle click); the program stays open"
 new = "New blank document in a tab (Ctrl+N)"
 
 [content]
